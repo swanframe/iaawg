@@ -113,8 +113,9 @@ medium US$0.011, high US$0.042.
   laptop needs the one-time setup in `tools/pilot/README.md`, then a baseline run
   (`--code` on commit 870ddd6) and a final run to compare.
 - **Next:**
-  1. On the office laptop: read the c7 result (Redis: repeated images should be 0) and
-     update the final table; rebuild the before/after screenshots from c7.
+  1. Office laptop: read the c7 result (Redis: repeated images should be 0), update the
+     final table, rebuild the before/after screenshots from c7. Another laptop: set up the
+     pilot (`tools/pilot/README.md`), run the baseline and a final run, then the same.
   2. From 2026-12-08: compare a pilot site with one of the newest live, hand-edited sites
      (see "Next step" above).
   3. Review, merge into `main`, push, and tell the operator.
