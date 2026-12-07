@@ -35,8 +35,8 @@ site (made by iAAWG on 2026-07-22, edited by hand until 2026-10-21).
 
 ## How it was measured
 
-A local pilot loop, not part of this repo (it holds WordPress credentials and a database
-snapshot): a local WordPress with the live plugin stack (Elementor, ElementsKit Lite, Smart
+A pilot loop (`tools/pilot/`, setup in its README; its data, with WordPress credentials and a
+database snapshot, stays in the gitignored `output/_pilot/`): a local WordPress with the live plugin stack (Elementor, ElementsKit Lite, Smart
 Slider 3, Contact Form 7, the iAAWG bridge plugins), reset from a database snapshot before
 every run. Three pilots: Aryaka, Redis (one of the newest live sites) and Splunk (a brand
 not built yet; its site blocks headless browsers, so it runs with the real-browser option).
@@ -108,9 +108,10 @@ medium US$0.011, high US$0.042.
   the brand name found nothing on Unsplash, so all empty slots got the same default image
   (Redis: 9 slots). The fix (keyword cleanup + retry with a generic keyword) is in the code;
   its real-run check is c7.
-- **Where things are:** the pilot loop (local WordPress, snapshot, run reports, before/after
-  screenshots) exists only on the office laptop, outside the repo. Nothing in the repo
-  depends on it.
+- **Where things are:** the harness is in `tools/pilot/`. Its data (local WordPress,
+  snapshot, run reports, before/after screenshots) exists only on the office laptop; another
+  laptop needs the one-time setup in `tools/pilot/README.md`, then a baseline run
+  (`--code` on commit 870ddd6) and a final run to compare.
 - **Next:**
   1. On the office laptop: read the c7 result (Redis: repeated images should be 0) and
      update the final table; rebuild the before/after screenshots from c7.
