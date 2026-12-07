@@ -71,6 +71,27 @@ def reset_wp():
     if os.path.isdir(uploads) and os.listdir(uploads):
         recycle_dir(uploads)
     os.makedirs(uploads, exist_ok=True)
+    seed_base_media()
+
+
+def seed_base_media():
+    """
+    Upload the files in output/_pilot/base-media/ to the fresh media library. Live sites
+    are clones of a base site whose media library already holds some files (for example
+    iLogo's promo banner Security-Audit_ilogo.jpg); this gives the pilot the same.
+    """
+    import httpx
+    src = os.path.join(PILOT_DIR, "base-media")
+    if not os.path.isdir(src):
+        return
+    auth = (CREDS["wp_username"], CREDS["wp_app_password"])
+    for name in sorted(os.listdir(src)):
+        mime = "image/png" if name.lower().endswith(".png") else "image/jpeg"
+        r = httpx.post(CREDS["wp_url"] + "/wp-json/wp/v2/media", auth=auth, timeout=60,
+                       content=open(os.path.join(src, name), "rb").read(),
+                       headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                "Content-Type": mime})
+        print(f"[PILOT] base media {name}: {r.status_code}")
 
 
 def recycle_dir(path):

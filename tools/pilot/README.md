@@ -9,16 +9,27 @@ WordPress credentials, the database snapshot, run reports and screenshots.
 
 1. XAMPP with Apache and MySQL running. WordPress in `C:\xampp\htdocs\pilot`, database
    `db_pilot`, site URL `http://localhost/pilot`. Other paths: set `PILOT_WP_ROOT` and
-   `PILOT_MYSQL` (path to `mysql.exe`).
+   `PILOT_MYSQL` (path to `mysql.exe`). XAMPP's PHP leaves `extension=gd` and
+   `extension=zip` commented out in `C:\xampp\php\php.ini`; turn both on (image sizes and
+   plugin zips, as on a real host) and restart Apache.
 2. Application passwords on a local site: add `define('WP_ENVIRONMENT_TYPE', 'local');` to
    `wp-config.php`. Permalinks: "Post name".
 3. Theme Astra. Plugins, all active: Elementor, ElementsKit Lite (with its Header Footer
    module on), Smart Slider 3, Contact Form 7, and the four plugins in `wordpress-plugins/`.
+   Contact Form 7 6.2 and later need PHP 8.3; on an XAMPP with PHP 8.2, install 6.1.5
+   (`https://downloads.wordpress.org/plugin/contact-form-7.6.1.5.zip`) there. Live sites are
+   clones of a base site whose first CF7 form (ID 6) has Indonesian fields; give the pilot's
+   form 6 the same (`Nama Lengkap*`, `Email*`, `No.Telepon*`, `Subjek*`, `Pesan*`) through
+   `POST /wp-json/contact-form-7/v1/contact-forms/6` with `"context": "save"` (without it
+   CF7 does not save).
 4. Create an application password for an administrator, then write
    `output/_pilot/wp.json`:
    `{"wp_url": "http://localhost/pilot", "wp_username": "<admin>", "wp_app_password": "<app password>"}`
 5. Take the snapshot every run starts from:
    `C:\xampp\mysql\bin\mysqldump.exe -u root db_pilot > output\_pilot\snapshot.sql`
+   Files in `output/_pilot/base-media/` are uploaded to the media library after every reset,
+   like the base site's own media; put iLogo's promo banner there
+   (`Security-Audit_ilogo.jpg`, from any live site's `wp-content/uploads/2026/08/`).
 6. API keys (OpenAI, Unsplash, Groq) come from the app's Settings page (`iaawg_settings.db`),
    as for a normal run.
 7. Python packages from `requirements.txt` and `playwright install chromium`.
