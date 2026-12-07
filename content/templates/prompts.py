@@ -20,7 +20,7 @@ Data Referensi:
 Output JSON format wajib seperti ini:
 {{
   "title": "Judul Utama Halaman Beranda",
-  "hero_headline": "Headline banner utama yang kuat dan menarik perhatian (maks 10 kata)",
+  "hero_headline": "Headline banner utama yang kuat (maks 10 kata), WAJIB diawali '{brand_name} Indonesia:' lalu manfaat utamanya. Contoh: '{brand_name} Indonesia: Jaringan Aman untuk Bisnis Modern'",
   "hero_subheadline": "Sub-headline yang menjelaskan proposisi nilai utama brand secara ringkas dan persuasif (1-2 kalimat)",
   "cta_button_text": "Teks tombol ajakan bertindak yang actionable (contoh: 'Konsultasi Gratis Sekarang', 'Jadwalkan Demo', 'Pelajari Solusinya')",
   "about_summary": "Paragraf profil brand: siapa mereka, masalah apa yang diselesaikan, dan mengapa mereka dipercaya. Tulis dalam 2 sampai 3 paragraf penuh dan natural, bukan poin-poin. WAJIB: sertakan frasa '{brand_name} Indonesia' secara natural minimal satu kali di dalam teks ini (contoh: '{brand_name} Indonesia telah dipercaya oleh...' atau '...solusi yang ditawarkan {brand_name} Indonesia mencakup...').",
@@ -41,6 +41,7 @@ Output JSON format wajib seperti ini:
       "description": "Penjelasan konkret keunggulan ketiga dalam 1-2 kalimat penuh"
     }}
   ],
+  "why_intro": "1 kalimat pengantar untuk section 'Mengapa {brand_name} Indonesia?' yang merangkum ketiga keunggulan di atas. Harus berbeda dari closing_statement.",
   "closing_statement": "Kalimat penutup 1-2 kalimat menggunakan nama brand secara eksplisit (hindari 'Kami' yang ambigu). BENAR: 'Dengan [Brand], bisnis Anda siap menghadapi tantangan ini. Jadwalkan demo sekarang.' SALAH: 'Kami siap mendampingi Anda.' / 'Konsultasikan bersama [Brand].'",
   "seo_keywords": ["Wajib sertakan kombinasi nama brand diikuti kata Indonesia, contoh: '{brand_name} Indonesia'", "keyword2", "keyword3", "keyword4"]
 }}

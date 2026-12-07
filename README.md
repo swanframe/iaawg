@@ -9,7 +9,7 @@ Sistem terdiri dari dua pipeline yang berbagi fondasi (LLM failover engine, Word
 
 ## Fitur Utama
 - **Interactive & Dynamic Web Interface:** Antarmuka berbasis web (FastAPI) yang bersih, dilengkapi **Live Dynamic Progress Bar (%)**, **Real-Time Token Usage Counter (Input & Output)** untuk memantau konsumsi kuota LLM secara instan, konsol log asinkron untuk memantau proses secara real-time, serta tombol **"Buka Pratinjau Lokal"** yang aktif otomatis setelah pembuatan selesai.
-- **Smart Auto-Failover LLM Guard:** Sistem dilengkapi dengan mekanisme cadangan otomatis (*failover*) dinamis 2 lapis antara **OpenAI API (GPT-4.1 mini)** sebagai provider utama dan **Groq API** sebagai cadangan. Jika provider utama mengalami *rate limit* (429), kehabisan kuota, atau *down* di tengah jalan, sistem secara cerdas akan mengalihkan proses pembuatan konten ke provider cadangan tanpa menghentikan pipeline.
+- **Smart Auto-Failover LLM Guard:** Sistem dilengkapi dengan mekanisme cadangan otomatis (*failover*) dinamis 2 lapis antara **OpenAI API (GPT-6 Luna)** sebagai provider utama dan **Groq API** sebagai cadangan. Jika provider utama mengalami *rate limit* (429), kehabisan kuota, atau *down* di tengah jalan, sistem secara cerdas akan mengalihkan proses pembuatan konten ke provider cadangan tanpa menghentikan pipeline.
 - **Dynamic Multi-Tenant WordPress Deploy:** Pengguna umum dapat memasukkan URL WordPress target, username, dan application password langsung dari formulir Web UI tanpa perlu mengubah file konfigurasi sistem backend.
 - **Elementor Free Integration:** Setiap halaman yang di-deploy ke WordPress secara otomatis menyertakan meta `_elementor_data` berisi struktur layout lengkap. Halaman langsung dapat diedit menggunakan Elementor Free tanpa konfigurasi tambahan.
 - **Multi-Template Layout System:** Operator dapat memilih dari 3 template layout profesional:
@@ -17,16 +17,15 @@ Sistem terdiri dari dua pipeline yang berbagi fondasi (LLM failover engine, Word
   - **Clarity** — sangat lega, centered, aksen angka besar, cocok untuk SaaS, Cloud & ERP
   - **Momentum** — hero berwarna brand, energik, cocok untuk Network, SD-WAN & Infrastruktur
   - **Otomatis** — sistem memilih template terbaik berdasarkan analisis kata kunci konten brand
-- **Dynamic Brand Color Extraction:** Pengguna dapat mengunggah logo brand melalui Web UI. Sistem mengekstrak warna dominan dan menggunakannya sebagai tema utama di seluruh halaman. Fallback ke warna iLogo (#1E7E34) jika tidak ada logo.
+- **Logo, Gambar & Warna dari Website Brand:** Saat scraping, sistem mengambil logo homepage, ejaan nama brand, dan gambar konten resmi (banner, foto produk) dari website brand. Logo dipasang di header global; gambar mengisi slider, hero, section "Tentang", dan banner tiap produk. Logo yang di-upload di Web UI selalu diutamakan. Warna tema dari logo upload atau dari logo website brand; fallback ke warna iLogo (#1E7E34).
 - **Engine Scraper Modern:** Menggunakan Playwright (Chromium Headless) untuk menangani arsitektur web modern yang membutuhkan Javascript Rendering. Untuk situs yang memblokir scraper (mis. splunk.com), centang **Pakai Browser Sungguhan** di Web UI (CLI: `--real-browser`), atau pakai **Bypass Scraper (Paste Manual)**.
 - **Ekstraksi Teks Bersih:** Integrasi BeautifulSoup4 untuk menyaring elemen sampah agar menghemat kuota token LLM.
 - **Anti-Hallucination Guard & Auto-Retry:** Mekanisme pengulangan otomatis hingga 3 kali jika scraping gagal, dengan ambang batas minimum 500 karakter teks bersih.
 - **Modular Provider Abstraction:** Fondasi kode siap pakai yang dapat dipertukarkan antar LLM provider (default: OpenAI API).
 - **Visual Rate Limit Guard:** Jeda waktu asinkron otomatis 5 detik antar request visual (banner & stock photo) untuk menjaga stabilitas pipeline.
-- **Global Header & Footer via ElementsKit:** Header navigasi dan footer standar iLogo dideploy **sekali** per brand sebagai template global menggunakan ElementsKit Free. Template berlaku otomatis di seluruh halaman — untuk mengubah footer atau header, cukup update satu template tanpa menyentuh halaman satu per satu.
+- **Global Header & Footer via ElementsKit:** Header navigasi dan footer standar iLogo dideploy **sekali** per brand sebagai template global menggunakan ElementsKit Free. Template diaktifkan otomatis untuk seluruh situs (lewat endpoint ElementsKit sendiri), jadi tidak perlu aktivasi manual di wp-admin — untuk mengubah footer atau header, cukup update satu template tanpa menyentuh halaman satu per satu.
 - **Smart Slider 3 Auto Hero Slider:** Setiap deploy brand otomatis menghasilkan hero slider di halaman Beranda menggunakan Smart Slider 3 Free. Sistem membungkus 3 banner AI (home / solusi / produk) ke dalam template `.ss3` dan meng-import-nya via Public API resmi Nextend. Slider yang dihasilkan **100% dapat diedit operator** di WP Admin → Smart Slider (ganti gambar, edit teks, tambah/hapus slide, atur animasi & autoplay). Kalau plugin belum diinstall di WP target, pipeline tetap jalan normal — halaman Beranda otomatis fallback ke hero image biasa.
-- **AI Visual Generation:** Integrasi `Pollinations.ai` untuk pembuatan hero banner secara dinamis.
-- **Stock Photo Integration:** Pencarian gambar stok otomatis via **Unsplash API** dengan graceful fallback.
+- **Fallback Visual:** Slot yang tidak mendapat gambar dari website brand memakai stock photo **Unsplash API** (juga dipakai sebagai banner). Banner AI `Pollinations.ai` tidak dipakai lagi: layanannya kini berbayar dan gambar yang lolos tidak relevan serta ber-watermark.
 - **LLM-Micro Keyword Translator:** Sub-proses LLM untuk mengonversi topik Bahasa Indonesia menjadi 2-4 kata kunci Bahasa Inggris yang optimal untuk pencarian visual.
 - **Local Draft Mode & Integrated Preview:** Pipeline lokal tanpa deploy ke WordPress. Output berupa JSON, gambar `.jpg`, dan `preview_lokal.html` berbasis Tailwind CSS.
 - **Dual Product Mode:** Dua mode pemrosesan produk saat URL eksplisit diisi:
@@ -144,7 +143,7 @@ Form Website Generator mencakup:
 - **Nama Brand** dan **URL Homepage**
 - **URL Produk (opsional)** — per baris, sistem hanya memproses URL yang diberikan
 - **Mode Produk** — muncul otomatis saat URL Produk diisi: *Halaman Individual* atau *Mode Katalog*
-- **Upload Logo Brand (opsional)** — warna dominan diekstrak sebagai tema
+- **Upload Logo Brand (opsional)** — dipasang di header dan warna dominannya dipakai sebagai tema; kosong = logo diambil dari website brand
 - **Template Layout Website** — Prestige / Clarity / Momentum / Otomatis (mempengaruhi pratinjau lokal **dan** WordPress)
 - **Skip Generation Mode** dan **Local Draft Mode**
 - **Append Mode** — hanya deploy produk baru dari URL yang diisi ke site yang sudah ada; halaman statis, header, footer, dan slider tidak diproses ulang
@@ -326,7 +325,7 @@ Memicu regenerasi CSS Elementor secara otomatis setiap kali halaman di-deploy vi
 
 Melakukan dua hal sekaligus:
 1. **Membuka akses REST API** untuk CPT `elementskit_template` milik ElementsKit (yang secara default tidak diekspos ke REST), serta mendaftarkan semua meta field yang diperlukan agar bisa ditulis via REST.
-2. **Auto-aktivasi template global** — setiap kali iAAWG membuat header/footer template via REST, plugin ini langsung mendaftarkannya ke `elementskit_header_footer_data` di `wp_options` (registry internal ElementsKit yang menentukan template mana yang ditampilkan di frontend). Ini menggantikan langkah manual yang biasanya dilakukan lewat UI ElementsKit → Header & Footer → Save.
+2. **Auto-aktivasi template global** — setiap kali iAAWG membuat header/footer template via REST, plugin ini langsung mendaftarkannya ke `elementskit_header_footer_data` di `wp_options` (registry internal ElementsKit yang menentukan template mana yang ditampilkan di frontend). Ini menggantikan langkah manual yang biasanya dilakukan lewat UI ElementsKit → Header & Footer → Save. Catatan: ElementsKit Lite versi sekarang menentukan template aktif dari meta per template (`elementskit_template_activation` dkk.), bukan dari registry ini; iAAWG mengisi meta itu sendiri lewat endpoint ElementsKit (`elementskit/v1/my-template/update/{id}`) setelah template dibuat.
 
 **Instalasi:**
 1. Buat folder `wp-content/plugins/iaawg-elementskit-rest-bridge/`
@@ -385,7 +384,7 @@ ElementsKit membaca registry dari `wp_options` (`elementskit_header_footer_data`
 
 Slider hero di halaman Beranda dibuat dari template `assets/sliders/hero-template.ss3` (bundle export standar Smart Slider 3 berisi PHP-serialized config + folder gambar). Alur per brand:
 
-1. Modul `wordpress/smartslider_deploy.py` membaca template, meng-overwrite 3 slot gambar (`slide-1.jpg`, `slide-2.jpg`, `slide-3.jpg`) dengan banner AI brand terkait (home / solusi / produk) tanpa mengubah nama file — supaya referensi di dalam PHP-serialized `data` tetap valid.
+1. Modul `wordpress/smartslider_deploy.py` membaca template, meng-overwrite 3 slot gambar (`slide-1.jpg`, `slide-2.jpg`, `slide-3.jpg`) dengan banner halaman home / solusi / produk (gambar dari website brand, atau fallback-nya) tanpa mengubah nama file — supaya referensi di dalam PHP-serialized `data` tetap valid.
 2. File `.ss3` yang telah disesuaikan dikirim via multipart ke endpoint bridge (`POST /wp-json/iaawg/v1/smartslider/import`).
 3. Plugin `iaawg-smartslider-bridge` memanggil `\Nextend\SmartSlider3\PublicApi\Project::import()` dan mengembalikan `slider_id`.
 4. `build_home()` menerima shortcode `[smartslider3 slider="X"]` via parameter `slider_shortcode` dan menyisipkannya sebagai section pertama halaman Beranda menggunakan widget `shortcode` Elementor Free. Saat slider aktif, hero image bawaan otomatis di-skip untuk mencegah *double hero*.

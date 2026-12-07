@@ -13,9 +13,16 @@ from wordpress.page_builder import PageBuilder
 from config.settings import get_max_products
 
 # Import modul Phase 3 — Visual & Design
-from visual.banner_gen import get_image_provider
 from visual.image_fetch import StockImageFetcher
 from visual.preview_templates import select_template as _select_template
+from visual.brand_assets import (
+    drop_site_wide_images,
+    dedupe_images, logo_has_content, logo_is_light, brand_color_from_logo, to_logo_png,
+    display_brand_name,
+)
+
+# Default iLogo green: also what web.py sends when no logo was uploaded.
+DEFAULT_PRIMARY_COLOR = "#1E7E34"
 
 # Import Elementor builder functions
 from wordpress.elementor_builder import (
@@ -33,6 +40,19 @@ from wordpress.smartslider_deploy import orchestrate_slider_deploy
 
 # Provider names supported by the failover engine (used for JSON-parse retry)
 _ALL_PROVIDERS = ["openai", "groq"]
+
+
+def _with_used_taglines(prompt: str, products: list) -> str:
+    """
+    Each product is generated in its own LLM call, so two products could get the same
+    tagline (seen once in 9 products on gpt-6-luna); the cards on Home and Produk then
+    repeat. Tell the model the taglines already used.
+    """
+    used = [p.get("tagline", "").strip() for p in products if isinstance(p, dict) and p.get("tagline")]
+    if not used:
+        return prompt
+    return (prompt + "\nTagline produk lain di situs ini (tagline produk ini WAJIB berbeda "
+            "isi dan kata-katanya): " + " | ".join(used) + "\n")
 
 
 def _generate_with_json_retry(
@@ -101,6 +121,7 @@ async def run_pipeline(
     product_manual_contents: dict = None,           # ← {url: raw_text} bypass scraper per-URL
     append_mode: bool = False,                      # ← Append Mode: tambah produk ke site existing
     real_browser: bool = False,                     # ← scraper pakai browser sungguhan (situs yang memblokir headless)
+    logo_bytes: bytes = b"",                        # ← logo yang di-upload operator (Web UI); kosong = ambil dari website brand
 ):
     """
     Eksekusi Pipeline Utama iAAWG.
@@ -203,6 +224,26 @@ async def run_pipeline(
     generated_pages_data    = {}   # data halaman statis {page_type: data}
     generated_products_data = []   # list data tiap produk individual
 
+    # ── Aset dari website brand sendiri (logo + gambar), lihat visual/brand_assets.py ──
+    # home_assets: aset homepage; product_images[i]: gambar halaman produk ke-i
+    # (sejajar dengan generated_products_data). Kosong = pakai cara lama
+    # (banner AI + stock photo Unsplash, nama brand sebagai teks di header).
+    home_assets    = {}
+    product_images = []
+    brand_meta_path = os.path.join(output_dir, "brand.json")
+
+    # Nama brand untuk teks situs, dengan ejaan brand itu sendiri ("Aryaka",
+    # "SonicWall"); `brand` tetap dipakai apa adanya untuk folder, file, dan email.
+    # Diketik dengan huruf besar → dipakai apa adanya; huruf kecil semua → dari
+    # og:site_name/judul homepage brand (lihat di bawah) atau run sebelumnya.
+    brand_display = display_brand_name(brand)
+    if brand.islower() and os.path.exists(brand_meta_path):
+        try:
+            with open(brand_meta_path, "r", encoding="utf-8") as f:
+                brand_display = json.load(f).get("display_name") or brand_display
+        except Exception:
+            pass
+
     # =========================================================================
     # OPSI 1: FULL PIPELINE (CRAWL + GENERATE CONTENT LLM)
     # =========================================================================
@@ -259,6 +300,10 @@ async def run_pipeline(
             raw_html     = await scraper.scrape_url(url)
             cleaned_text = ContentExtractor.clean_html(raw_html)
             source_label = url
+            home_assets  = scraper.last_assets
+            brand_display = display_brand_name(brand, home_assets.get("site_name", ""),
+                                               home_assets.get("title", ""))
+            print(f"    [✓] Nama brand di situs: {brand_display}")
 
         # Semua guard di bawah ini menyangkut konten homepage — dilewati saat
         # append_mode karena homepage memang tidak diproses ulang.
@@ -315,7 +360,7 @@ async def run_pipeline(
 
             for index, page in enumerate(static_pages):
                 print(f"    -> Memproses halaman: {page.upper()}...")
-                formatted_prompt = PAGE_PROMPTS[page].format(raw_data=cleaned_text[:6000], brand_name=brand)
+                formatted_prompt = PAGE_PROMPTS[page].format(raw_data=cleaned_text[:6000], brand_name=brand_display)
 
                 page_data, p_tokens, c_tokens = await asyncio.to_thread(
                     _generate_with_json_retry,
@@ -329,12 +374,14 @@ async def run_pipeline(
                     print(f"    [X] Seluruh provider gagal menghasilkan JSON valid untuk halaman {page.upper()}. Halaman dilewati.")
                     continue
 
-                page_data["_brand_name"]   = brand  # used by Elementor footer section
+                page_data["_brand_name"]   = brand_display  # used by Elementor footer section
                 generated_pages_data[page] = page_data
 
                 file_path = os.path.join(output_dir, f"{page}.json")
                 with open(file_path, "w", encoding="utf-8") as out_file:
                     json.dump(page_data, out_file, indent=4, ensure_ascii=False)
+
+        scraper.collect_logo = False   # logo hanya dari homepage
 
         # =============================================================
         # GENERATE PRODUK
@@ -357,6 +404,7 @@ async def run_pipeline(
 
                     # ── Sumber konten: manual paste (bypass scraper) atau scraping ──
                     manual_txt = _get_manual_for_url(prod_url)
+                    prod_imgs  = []
                     if manual_txt:
                         print(f"    [~] MANUAL — memakai konten yang di-paste operator untuk: {prod_url}")
                         prod_cleaned = ContentExtractor.clean_manual_text(manual_txt)
@@ -365,13 +413,15 @@ async def run_pipeline(
                         await asyncio.sleep(5)
                         prod_raw_html = await scraper.scrape_url(prod_url)
                         prod_cleaned  = ContentExtractor.clean_html(prod_raw_html)
+                        prod_imgs     = scraper.last_assets.get("images", [])
 
                     if not prod_cleaned or len(prod_cleaned) < 200:
                         print(f"    [!] Konten produk terlalu sedikit ({len(prod_cleaned)} karakter), dilewati.")
                         continue
 
                     # ← Catalog Mode menggunakan prompt ringkas
-                    prompt_prod = PRODUCT_CATALOG_PROMPT.format(raw_data=prod_cleaned[:6000])
+                    prompt_prod = _with_used_taglines(
+                        PRODUCT_CATALOG_PROMPT.format(raw_data=prod_cleaned[:6000]), generated_products_data)
                     prod_data, p_t, c_t = await asyncio.to_thread(
                         _generate_with_json_retry,
                         prompt=prompt_prod,
@@ -396,19 +446,20 @@ async def run_pipeline(
 
                     # Kategori dari operator — tidak perlu ekstraksi dari URL
                     prod_data["category"]    = cat_name
-                    prod_data["_brand_name"] = brand
+                    prod_data["_brand_name"] = brand_display
 
                     generated_products_data.append(prod_data)
+                    product_images.append(prod_imgs)
                     print(f"    [✓] Berhasil generate produk: {prod_data['name']} [{cat_name}]")
 
             if generated_products_data:
                 produk_index_data = {
                     "title":                  "Produk & Solusi Kami",
                     "intro_page_title":       "Produk & Solusi Kami",
-                    "intro_page_description": f"Berikut adalah produk-produk unggulan dari {brand}.",
+                    "intro_page_description": f"Berikut adalah produk-produk unggulan dari {brand_display}.",
                     "products_list":          generated_products_data,
                     "seo_keywords":           ["produk", brand.lower()],
-                    "_brand_name":            brand,
+                    "_brand_name":            brand_display,
                 }
                 generated_pages_data["produk"] = produk_index_data
                 produk_file = os.path.join(output_dir, "produk.json")
@@ -423,7 +474,7 @@ async def run_pipeline(
                     "intro_page_description": "",
                     "products_list":          [],
                     "seo_keywords":           ["produk", brand.lower()],
-                    "_brand_name":            brand,
+                    "_brand_name":            brand_display,
                 }
 
         # ── PATH B: Individual Mode — URL produk eksplisit ───────────────────
@@ -434,6 +485,7 @@ async def run_pipeline(
             for idx, prod_url in enumerate(product_urls[:max_products]):
                 # ── Sumber konten: manual paste (bypass scraper) atau scraping ──
                 manual_txt = _get_manual_for_url(prod_url)
+                prod_imgs  = []
                 if manual_txt:
                     print(f"    [~] MANUAL — memakai konten yang di-paste operator untuk produk #{idx+1}: {prod_url}")
                     prod_cleaned = ContentExtractor.clean_manual_text(manual_txt)
@@ -442,12 +494,14 @@ async def run_pipeline(
                     await asyncio.sleep(5)  # jeda antar request scraper
                     prod_raw_html = await scraper.scrape_url(prod_url)
                     prod_cleaned  = ContentExtractor.clean_html(prod_raw_html)
+                    prod_imgs     = scraper.last_assets.get("images", [])
 
                 if not prod_cleaned or len(prod_cleaned) < 200:
                     print(f"    [!] Konten produk terlalu sedikit ({len(prod_cleaned)}), dilewati.")
                     continue
 
-                prompt_prod = PRODUCT_INDIVIDUAL_PROMPT.format(raw_data=prod_cleaned[:6000])
+                prompt_prod = _with_used_taglines(
+                    PRODUCT_INDIVIDUAL_PROMPT.format(raw_data=prod_cleaned[:6000]), generated_products_data)
                 prod_data, p_t, c_t = await asyncio.to_thread(
                     _generate_with_json_retry,
                     prompt=prompt_prod,
@@ -466,19 +520,20 @@ async def run_pipeline(
                     prod_data["slug"] = f"produk-{idx+1}"
                 if "seo_keywords" not in prod_data:
                     prod_data["seo_keywords"] = ["teknologi", brand.lower()]
-                prod_data["_brand_name"] = brand
+                prod_data["_brand_name"] = brand_display
 
                 generated_products_data.append(prod_data)
+                product_images.append(prod_imgs)
                 print(f"    [✓] Berhasil generate produk: {prod_data['name']}")
 
             if generated_products_data:
                 produk_index_data = {
                     "title":                  "Produk & Solusi Kami",
                     "intro_page_title":       "Produk & Solusi Kami",
-                    "intro_page_description": f"Berikut adalah produk-produk unggulan dari {brand}.",
+                    "intro_page_description": f"Berikut adalah produk-produk unggulan dari {brand_display}.",
                     "products_list":          generated_products_data,
                     "seo_keywords":           ["produk", brand.lower()],
-                    "_brand_name":            brand,
+                    "_brand_name":            brand_display,
                 }
                 generated_pages_data["produk"] = produk_index_data
                 produk_file = os.path.join(output_dir, "produk.json")
@@ -493,7 +548,7 @@ async def run_pipeline(
                     "intro_page_description": "",
                     "products_list":          [],
                     "seo_keywords":           ["produk", brand.lower()],
-                    "_brand_name":            brand,
+                    "_brand_name":            brand_display,
                 }
 
         # ── PATH C: Tidak ada URL produk — generate dari homepage ────────────
@@ -502,7 +557,7 @@ async def run_pipeline(
             print("\n[*] Menghasilkan konten halaman produk (induk) dari homepage...")
             prompt_produk = PAGE_PROMPTS["produk"].format(
                 raw_data=cleaned_text[:6000],
-                brand_name=brand,
+                brand_name=brand_display,
                 max_products=max_products,
             )
             produk_data, p_t, c_t = await asyncio.to_thread(
@@ -522,7 +577,7 @@ async def run_pipeline(
                     "products_list":          [],
                     "seo_keywords":           ["produk", brand.lower()]
                 }
-            produk_data["_brand_name"]     = brand
+            produk_data["_brand_name"]     = brand_display
             generated_pages_data["produk"] = produk_data
             produk_file = os.path.join(output_dir, "produk.json")
             with open(produk_file, "w", encoding="utf-8") as f:
@@ -532,8 +587,9 @@ async def run_pipeline(
             if raw_products:
                 limited_products = raw_products[:max_products]
                 for prod in limited_products:
-                    prod["_brand_name"] = brand
+                    prod["_brand_name"] = brand_display
                     generated_products_data.append(prod)
+                    product_images.append([])
                 print(f"[✓] Ditemukan {len(generated_products_data)} produk utama dari data LLM (maks {max_products}).")
             else:
                 print("[!] Warning: Tidak ada products_list yang ditemukan di data produk. Halaman produk individual tidak akan di-deploy.")
@@ -566,11 +622,76 @@ async def run_pipeline(
         raw_products = produk_data.get("products_list", [])
         if raw_products:
             for prod in raw_products[:max_products]:
-                prod["_brand_name"] = brand
+                prod["_brand_name"] = brand_display
                 generated_products_data.append(prod)
             print(f"[✓] Ditemukan {len(generated_products_data)} produk dari JSON lokal (maks {max_products}).")
         else:
             print("[!] Tidak ada produk dalam data JSON.")
+
+    # =========================================================================
+    # Logo & warna brand — disimpan di output/<brand>/content/brand.json supaya
+    # Skip Generation dan Append Mode memakai logo & warna yang sama.
+    # Prioritas logo: upload operator → logo di website brand → tanpa logo (teks).
+    # Warna: dari upload operator (dihitung web.py) → dari logo website brand →
+    # default hijau iLogo.
+    # =========================================================================
+    logo_path  = os.path.join(visual_dir, f"{brand}_logo.png")
+    brand_meta = {}
+    if os.path.exists(brand_meta_path):
+        try:
+            with open(brand_meta_path, "r", encoding="utf-8") as f:
+                brand_meta = json.load(f)
+        except Exception:
+            brand_meta = {}
+
+    logo_png, logo_src = b"", ""
+    if logo_bytes:
+        logo_png = to_logo_png(logo_bytes)
+        logo_src = "upload operator"
+        if not logo_png:
+            print("    [!] Logo yang di-upload tidak bisa dibaca sebagai gambar (SVG belum didukung) — header memakai nama brand.")
+    elif not skip_generation and not append_mode:
+        scraped_logo = home_assets.get("logo_png", b"")
+        if scraped_logo and logo_has_content(scraped_logo):
+            if logo_is_light(scraped_logo):
+                print("    [!] Logo di website brand berwarna terang (untuk header gelap) — header memakai nama brand. "
+                      "Upload logo versi gelap di Web UI kalau perlu.")
+            else:
+                logo_png, logo_src = scraped_logo, "website brand"
+        elif not homepage_manual_content:
+            print("    [!] Logo tidak ditemukan di website brand — header memakai nama brand.")
+
+    if logo_png:
+        os.makedirs(visual_dir, exist_ok=True)
+        with open(logo_path, "wb") as f:
+            f.write(logo_png)
+        brand_meta["logo_file"] = os.path.basename(logo_path)
+        print(f"[✓] Logo brand ({logo_src}) disimpan: {logo_path}")
+        if logo_src == "website brand" and primary_color.lower() == DEFAULT_PRIMARY_COLOR.lower():
+            logo_color = brand_color_from_logo(logo_png)
+            if logo_color:
+                primary_color = logo_color
+                print(f"[✓] Warna utama diambil dari logo brand: {primary_color}")
+        brand_meta["primary_color"] = primary_color
+    elif not skip_generation and not append_mode:
+        # Run baru tanpa logo: jangan bawa logo/warna dari run lama brand ini.
+        brand_meta = {"primary_color": primary_color}
+    elif primary_color.lower() == DEFAULT_PRIMARY_COLOR.lower() and brand_meta.get("primary_color"):
+        primary_color = brand_meta["primary_color"]
+        print(f"[*] Warna utama dari run sebelumnya (brand.json): {primary_color}")
+
+    brand_meta["display_name"] = brand_display
+    if not skip_generation or logo_png:
+        os.makedirs(output_dir, exist_ok=True)
+        with open(brand_meta_path, "w", encoding="utf-8") as f:
+            json.dump(brand_meta, f, indent=2, ensure_ascii=False)
+
+    # Teks situs memakai brand_display, email memakai slug (builder: _email_local).
+    # Juga merapikan JSON lama (Skip Generation) yang masih berisi slug huruf kecil.
+    for _d in list(generated_pages_data.values()) + generated_products_data:
+        if isinstance(_d, dict):
+            _d["_brand_name"] = brand_display
+            _d["_brand_slug"] = brand
 
     # =========================================================================
     # Phase 2 — Visual Generation (Person A: skip_deploy=True)
@@ -582,16 +703,116 @@ async def run_pipeline(
         os.makedirs(visual_dir, exist_ok=True)
 
         try:
-            img_provider  = get_image_provider()
             stock_fetcher = StockImageFetcher()
             llm_helper    = get_llm_provider(llm_provider)
         except ValueError as e:
             print(f"[X] Gagal inisialisasi Visual Provider: {e}")
             return
 
+        # ── Gambar dari website brand ────────────────────────────────────────
+        # Homepage + halaman produk sudah memberi gambar resmi brand saat scraping.
+        # Dibagi ke slot halaman; slot yang kosong memakai cara lama (keyword
+        # visual via LLM → stock photo Unsplash).
+        home_brand_imgs = dedupe_images(home_assets.get("images", []))
+        # Gambar yang muncul di lebih dari satu halaman produk (mis. kartu share sosial
+        # situs) bukan gambar produk: dibuang supaya tidak jadi banner semua produk.
+        prod_brand_imgs = drop_site_wide_images([dedupe_images(imgs) for imgs in product_images])
+        # Gambar pertama tiap produk = banner halaman produk itu; dipakai di halaman
+        # lain hanya kalau gambar lain habis, supaya tidak tampil dobel.
+        pool = dedupe_images(home_brand_imgs
+                             + [im for imgs in prod_brand_imgs for im in imgs[1:]]
+                             + [imgs[0] for imgs in prod_brand_imgs if imgs])
+        if pool:
+            print(f"\n[✓] {len(pool)} gambar diambil dari website brand (homepage + halaman produk).")
+
+        # Slot urut dari yang paling terlihat: banner home/solusi/produk = 3 slide
+        # slider; home_hero = kolom gambar hero home di bawah slider (kalau tidak
+        # ada, banner home seperti dulu); stock home = gambar section "Tentang".
+        # Slot di luar jumlah gambar memakai cara lama (stock photo / banner AI).
+        slot_order = ["home_banner", "home_stock", "home_hero", "solusi_banner", "produk_banner",
+                      "solusi_stock", "produk_stock", "contact_banner", "contact_stock"]
+        slot_img = {s: (pool[i] if i < len(pool) else b"") for i, s in enumerate(slot_order)}
+
+        def _save_visual(file_name: str, content: bytes, label: str):
+            path = os.path.join(visual_dir, file_name)
+            with open(path, "wb") as fv:
+                fv.write(content)
+            print(f"    [✓] {label} disimpan: {path}")
+
+        async def _make_visuals(file_prefix: str, translate_prompt: str, fallback_kw: str,
+                                brand_banner: bytes = b"", brand_stock: bytes = b""):
+            """
+            Tulis {file_prefix}_banner.jpg dan {file_prefix}_stock.jpg.
+            Gambar website brand dipakai dulu; slot yang kosong memakai stock photo
+            Unsplash (juga sebagai banner). Banner AI Pollinations tidak dipakai lagi:
+            sejak 2026 sebagian besar request ditolak (402 berbayar), dan yang lolos
+            memberi gambar tidak relevan dengan watermark.
+            File dari run lama brand ini dihapus dulu, supaya slot yang gagal
+            diisi tidak diam-diam memakai gambar lama.
+            """
+            for old in (f"{file_prefix}_banner.jpg", f"{file_prefix}_stock.jpg"):
+                old_path = os.path.join(visual_dir, old)
+                if os.path.exists(old_path):
+                    os.remove(old_path)
+            if brand_banner:
+                _save_visual(f"{file_prefix}_banner.jpg", brand_banner, "Banner (website brand)")
+            if brand_stock:
+                _save_visual(f"{file_prefix}_stock.jpg", brand_stock, "Gambar pendukung (website brand)")
+            if brand_banner and brand_stock:
+                return
+
+            await asyncio.sleep(5)
+            print("    [~] Mengonversi kata kunci visual ke Bahasa Inggris via LLM Mikro...")
+            keyword, p_tokens, c_tokens = await asyncio.to_thread(
+                llm_helper.generate_content,
+                translate_prompt, "You are a precise translator. Output only English keywords."
+            )
+            print(f"    [TOKEN_USAGE] Prompt: {p_tokens} | Completion: {c_tokens}")
+            keyword = keyword.strip().replace('"', '') or fallback_kw
+            # Brand names, "Indonesia" and version numbers find no stock photo (gpt-6-luna
+            # tends to keep them); Unsplash then returned nothing and every empty slot got
+            # the same default image.
+            for _name in {brand, brand_display, "Indonesia"}:
+                keyword = re.sub(rf"\b{re.escape(_name)}\b", " ", keyword, flags=re.IGNORECASE)
+            keyword = " ".join(w for w in keyword.replace(",", " ").split()
+                               if not re.fullmatch(r"[\d.]+", w))[:60].strip() or fallback_kw
+            print(f"    [✓] Keyword Visual (English): '{keyword}'")
+
+            if not brand_stock or not brand_banner:
+                print("    -> Mencari stock photo Unsplash...")
+                # Two different photos when both slots are empty: a page that shows
+                # banner and stock would otherwise show the same photo twice.
+                missing = (0 if brand_stock else 1) + (0 if brand_banner else 1)
+                stock_urls = await stock_fetcher.fetch_stock_urls(keyword, missing)
+                if stock_urls == [stock_fetcher.DEFAULT_URL] and keyword != fallback_kw:
+                    stock_urls = await stock_fetcher.fetch_stock_urls(fallback_kw, missing)
+                async with httpx.AsyncClient() as client:
+                    try:
+                        photos = []
+                        for url in stock_urls:
+                            res_img = await client.get(url)
+                            if res_img.status_code == 200:
+                                photos.append(res_img.content)
+                        if photos:
+                            if not brand_stock:
+                                _save_visual(f"{file_prefix}_stock.jpg", photos[0], "Stock photo")
+                            if not brand_banner:
+                                _save_visual(f"{file_prefix}_banner.jpg", photos[-1],
+                                             "Banner (stock photo)")
+                    except Exception as e:
+                        print(f"    [!] Gagal memproses stock photo: {e}")
+
         # A. Halaman statis (home, solusi, contact)
         # Dilewati saat append_mode — banner & stock photo untuk halaman
         # statis sudah pernah di-upload di deploy sebelumnya.
+        static_slots = {p: (slot_img[f"{p}_banner"], slot_img[f"{p}_stock"])
+                        for p in ("home", "solusi", "contact")}
+        if not append_mode:
+            hero_path = os.path.join(visual_dir, f"{brand}_home_hero.jpg")
+            if os.path.exists(hero_path):
+                os.remove(hero_path)
+            if slot_img["home_hero"]:
+                _save_visual(f"{brand}_home_hero.jpg", slot_img["home_hero"], "Gambar hero home (website brand)")
         if append_mode:
             print("\n[*] APPEND MODE — melewati visual untuk halaman statis (home, solusi, contact).")
             static_iter = []
@@ -602,49 +823,18 @@ async def run_pipeline(
             if not data:
                 continue
             print(f"\n[*] Memproses Visual untuk Halaman: {page_type.upper()}")
-            if index > 0:
-                await asyncio.sleep(5)
 
             headline_desc  = data.get("hero_headline", data.get("title", f"Solutions for {brand}"))
             search_keyword = (data.get("seo_keywords", []) or ["technology"])[0]
-
-            print("    [~] Mengonversi kata kunci visual ke Bahasa Inggris via LLM Mikro...")
-            translate_prompt = (
-                f"Translate this topic or text into only 2 to 4 clean English generic technology "
-                f"keywords for stock photo search. Text: '{headline_desc} / {search_keyword}'. "
-                f"Output only the English keywords, nothing else."
+            brand_banner, brand_stock = static_slots.get(page_type, (b"", b""))
+            await _make_visuals(
+                f"{brand}_{page_type}",
+                (f"Translate this topic or text into only 2 to 4 clean English generic technology "
+                 f"keywords for stock photo search. Text: '{headline_desc} / {search_keyword}'. "
+                 f"Output only the English keywords, nothing else."),
+                "cybersecurity technology",
+                brand_banner, brand_stock,
             )
-            english_visual_keyword, p_tokens, c_tokens = await asyncio.to_thread(
-                llm_helper.generate_content,
-                translate_prompt, "You are a precise translator. Output only English keywords."
-            )
-            print(f"    [TOKEN_USAGE] Prompt: {p_tokens} | Completion: {c_tokens}")
-            english_visual_keyword = english_visual_keyword.strip().replace('"', '') or "cybersecurity technology"
-            if len(english_visual_keyword) > 60:
-                english_visual_keyword = "cybersecurity technology"
-            print(f"    [✓] Keyword Visual (English): '{english_visual_keyword}'")
-
-            print("    -> Membuat banner AI...")
-            banner_bytes = await img_provider.generate_banner(prompt_desc=english_visual_keyword, brand_name=brand)
-            if banner_bytes:
-                banner_path = os.path.join(visual_dir, f"{brand}_{page_type}_banner.jpg")
-                with open(banner_path, "wb") as fb:
-                    fb.write(banner_bytes)
-                print(f"    [✓] Banner disimpan: {banner_path}")
-
-            print("    -> Mencari stock photo Unsplash...")
-            stock_raw_url = await stock_fetcher.fetch_stock_url(english_visual_keyword)
-            if stock_raw_url:
-                async with httpx.AsyncClient() as client:
-                    try:
-                        res_img = await client.get(stock_raw_url)
-                        if res_img.status_code == 200:
-                            stock_path = os.path.join(visual_dir, f"{brand}_{page_type}_stock.jpg")
-                            with open(stock_path, "wb") as fs:
-                                fs.write(res_img.content)
-                            print(f"    [✓] Stock photo disimpan: {stock_path}")
-                    except Exception as e:
-                        print(f"    [!] Gagal memproses stock photo: {e}")
 
         # B. Halaman induk produk (di-skip di append_mode) + setiap produk individual
         if generated_products_data:
@@ -652,75 +842,36 @@ async def run_pipeline(
                 print("\n[*] APPEND MODE — melewati visual untuk halaman induk PRODUK.")
             else:
                 print(f"\n[*] Memproses Visual untuk Halaman Induk: PRODUK")
-                await asyncio.sleep(5)
                 produk_kw = (generated_pages_data.get("produk", {}).get("seo_keywords", []) or ["technology"])[0]
-                translate_p = (
-                    f"Translate this topic into 2-4 clean English keywords for stock photo search: "
-                    f"'{produk_kw}'. Output only the English keywords."
+                await _make_visuals(
+                    f"{brand}_produk",
+                    (f"Translate this topic into 2-4 clean English keywords for stock photo search: "
+                     f"'{produk_kw}'. Output only the English keywords."),
+                    "software products technology",
+                    slot_img["produk_banner"], slot_img["produk_stock"],
                 )
-                en_kw_produk, pt, ct = await asyncio.to_thread(
-                    llm_helper.generate_content,
-                    translate_p, "You are a precise translator. Output only English keywords."
-                )
-                print(f"    [TOKEN_USAGE] Prompt: {pt} | Completion: {ct}")
-                en_kw_produk = en_kw_produk.strip().replace('"', '') or "software products technology"
 
-                banner_bytes_idx = await img_provider.generate_banner(prompt_desc=en_kw_produk, brand_name=brand)
-                if banner_bytes_idx:
-                    with open(os.path.join(visual_dir, f"{brand}_produk_banner.jpg"), "wb") as fb:
-                        fb.write(banner_bytes_idx)
-                    print("    [✓] Banner produk index disimpan.")
-
-                stock_idx_url_raw = await stock_fetcher.fetch_stock_url(en_kw_produk)
-                if stock_idx_url_raw:
-                    async with httpx.AsyncClient() as cl:
-                        try:
-                            ri = await cl.get(stock_idx_url_raw)
-                            if ri.status_code == 200:
-                                with open(os.path.join(visual_dir, f"{brand}_produk_stock.jpg"), "wb") as fs:
-                                    fs.write(ri.content)
-                                print("    [✓] Stock photo produk index disimpan.")
-                        except Exception as e:
-                            print(f"    [!] Gagal memproses stock photo produk index: {e}")
-
-            # Loop visual per-produk tetap jalan (baik append_mode maupun full)
+            # Loop visual per-produk tetap jalan (baik append_mode maupun full).
+            # Banner produk = gambar dari halaman produk itu sendiri; gambar
+            # pendukung produk tidak dipakai template mana pun, jadi tidak dicari
+            # lagi kalau banner brand sudah ada.
             for prod_index, prod_data in enumerate(generated_products_data):
                 prod_name = prod_data.get("name", f"Produk {prod_index + 1}")
                 prod_slug = prod_data.get("slug", f"produk-{prod_index + 1}")
                 print(f"\n[*] Memproses Visual untuk Produk: {prod_name}")
-                await asyncio.sleep(5)
 
+                own = prod_brand_imgs[prod_index] if prod_index < len(prod_brand_imgs) else []
+                own_banner = own[0] if own else b""
+                own_stock  = (own[1] if len(own) > 1 else own_banner) if own_banner else b""
                 prod_headline = prod_data.get("tagline", prod_name)
                 prod_kw       = (prod_data.get("seo_keywords", []) or ["technology product"])[0]
-                translate_prod = (
-                    f"Translate this product topic into 2-4 clean English keywords for stock photo search: "
-                    f"'{prod_headline} / {prod_kw}'. Output only English keywords."
+                await _make_visuals(
+                    f"{brand}_{prod_slug}",
+                    (f"Translate this product topic into 2-4 clean English keywords for stock photo search: "
+                     f"'{prod_headline} / {prod_kw}'. Output only English keywords."),
+                    "technology software",
+                    own_banner, own_stock,
                 )
-                en_kw_prod, pt2, ct2 = await asyncio.to_thread(
-                    llm_helper.generate_content,
-                    translate_prod, "You are a precise translator. Output only English keywords."
-                )
-                print(f"    [TOKEN_USAGE] Prompt: {pt2} | Completion: {ct2}")
-                en_kw_prod = en_kw_prod.strip().replace('"', '') or "technology software"
-                print(f"    [✓] Keyword Visual Produk (English): '{en_kw_prod}'")
-
-                prod_banner_bytes = await img_provider.generate_banner(prompt_desc=en_kw_prod, brand_name=brand)
-                if prod_banner_bytes:
-                    with open(os.path.join(visual_dir, f"{brand}_{prod_slug}_banner.jpg"), "wb") as fb:
-                        fb.write(prod_banner_bytes)
-                    print("    [✓] Banner produk disimpan.")
-
-                prod_stock_raw = await stock_fetcher.fetch_stock_url(en_kw_prod)
-                if prod_stock_raw:
-                    async with httpx.AsyncClient() as client:
-                        try:
-                            res_prod_img = await client.get(prod_stock_raw)
-                            if res_prod_img.status_code == 200:
-                                with open(os.path.join(visual_dir, f"{brand}_{prod_slug}_stock.jpg"), "wb") as fs:
-                                    fs.write(res_prod_img.content)
-                                print("    [✓] Stock photo produk disimpan.")
-                        except Exception as e:
-                            print(f"    [!] Gagal memproses stock photo produk: {e}")
 
         print(f"\n[✓] Semua aset visual berhasil disimpan di: {visual_dir}")
 
@@ -771,6 +922,31 @@ async def run_pipeline(
                 return f.read()
         print(f"    [!] File gambar tidak ditemukan, dilewati: {path}")
         return b""
+
+    # Banner produk dipakai dua kali (section produk di home + halaman produk):
+    # upload sekali, pakai URL-nya dua kali.
+    _media_cache = {}
+
+    async def _upload_visual(file_name: str) -> str:
+        if file_name not in _media_cache:
+            content = _read_image(os.path.join(visual_dir, file_name))
+            _media_cache[file_name] = await wp_client.upload_media(file_name, content) if content else ""
+        return _media_cache[file_name]
+
+    def _wp_slug(text: str) -> str:
+        """Slug seperti sanitize_title WordPress untuk teks ASCII."""
+        return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+
+    # Link halaman produk diprediksi sebelum halaman produk dibuat, karena home
+    # dideploy lebih dulu: individual = /produk/<slug>/, katalog = /produk/<kategori>/.
+    produk_url = f"{wp_client.base_url}/produk/"
+    predicted_product_links = []
+    for _i, _p in enumerate(generated_products_data):
+        if product_mode == "catalog":
+            _target = _wp_slug((_p.get("category") or "").strip() or "Produk")
+        else:
+            _target = _wp_slug(_p.get("slug", f"produk-{_i + 1}"))
+        predicted_product_links.append(f"{produk_url}{_target}/")
 
     # URL kontak diprediksi dari base_url + slug kontak yang selalu tetap.
     # Digunakan sebagai link tombol CTA di semua halaman (home, solusi)
@@ -858,10 +1034,24 @@ async def run_pipeline(
         )
         slug = "index" if page_type == "home" else page_type
         if page_type == "home":
+            home_products = []
+            for _i, _p in enumerate(generated_products_data[:6]):
+                _slug = _p.get("slug", f"produk-{_i + 1}")
+                home_products.append({
+                    "name":      _p.get("name", ""),
+                    "tagline":   _p.get("tagline", ""),
+                    "image_url": await _upload_visual(f"{brand}_{_slug}_banner.jpg"),
+                    "link":      predicted_product_links[_i],
+                })
             elementor_json = build_home(data, banner_url=banner_url, stock_url=stock_url,
                                         primary_color=primary_color, template=resolved_template,
                                         contact_url=contact_url,
-                                        slider_shortcode=hero_slider_shortcode)
+                                        slider_shortcode=hero_slider_shortcode,
+                                        products=home_products,
+                                        produk_url=produk_url if generated_products_data else "",
+                                        hero_url=(await _upload_visual(f"{brand}_home_hero.jpg")
+                                                  if os.path.exists(os.path.join(visual_dir, f"{brand}_home_hero.jpg"))
+                                                  else ""))
         elif page_type == "solusi":
             elementor_json = build_solusi(data, banner_url=banner_url, stock_url=stock_url,
                                           primary_color=primary_color, template=resolved_template,
@@ -927,7 +1117,7 @@ async def run_pipeline(
             # Deploy halaman overview /produk/
             print("\n[*] Mendeploy Halaman Katalog Overview: PRODUK")
             produk_index_data = generated_pages_data.get("produk", {})
-            produk_index_data["_brand_name"]     = brand
+            produk_index_data["_brand_name"]     = brand_display
             produk_index_data["catalog_groups"]  = catalog_groups_deploy
             produk_index_data["product_mode"]    = "catalog"
 
@@ -966,10 +1156,8 @@ async def run_pipeline(
                 cat_prod_visuals = []
                 for prod in cat_products:
                     prod_slug = prod.get("slug", "produk")
-                    b  = _read_image(os.path.join(visual_dir, f"{brand}_{prod_slug}_banner.jpg"))
-                    s  = _read_image(os.path.join(visual_dir, f"{brand}_{prod_slug}_stock.jpg"))
-                    bu = await wp_client.upload_media(f"{brand}_{prod_slug}_banner.jpg", b) if b else ""
-                    su = await wp_client.upload_media(f"{brand}_{prod_slug}_stock.jpg",  s) if s else ""
+                    bu = await _upload_visual(f"{brand}_{prod_slug}_banner.jpg")
+                    su = await _upload_visual(f"{brand}_{prod_slug}_stock.jpg")
                     cat_prod_visuals.append({"banner_url": bu, "stock_url": su})
 
                 elementor_json_cat = build_catalog_category_page(
@@ -979,11 +1167,11 @@ async def run_pipeline(
                     primary_color=primary_color,
                     template=resolved_template,
                     contact_url=contact_url,
-                    brand_name=brand,
+                    brand_name=brand_display,
                 )
                 cat_html = (
                     f"<h2>{cat_name}</h2>"
-                    f"<p>Katalog produk {cat_name} dari {brand.capitalize()} Indonesia.</p>"
+                    f"<p>Katalog produk {cat_name} dari {brand_display} Indonesia.</p>"
                 )
                 payload_extra = {"parent": produk_parent_id} if produk_parent_id else {}
                 cat_result = await wp_client.create_page(
@@ -1035,12 +1223,23 @@ async def run_pipeline(
             else:
                 print("\n[*] Mendeploy Halaman Induk: PRODUK")
                 produk_index_data = generated_pages_data.get("produk", {})
-                produk_index_data["_brand_name"] = brand
+                produk_index_data["_brand_name"] = brand_display
 
-                banner_bytes_idx = _read_image(os.path.join(visual_dir, f"{brand}_produk_banner.jpg"))
-                stock_bytes_idx  = _read_image(os.path.join(visual_dir, f"{brand}_produk_stock.jpg"))
-                banner_url_idx   = await wp_client.upload_media(f"{brand}_produk_banner.jpg", banner_bytes_idx) if banner_bytes_idx else ""
-                stock_url_idx    = await wp_client.upload_media(f"{brand}_produk_stock.jpg",  stock_bytes_idx)  if stock_bytes_idx  else ""
+                # Kartu produk memakai gambar produknya sendiri (sama dengan kartu di home).
+                # Kalau ada, banner/stock halaman ini tidak dipasang: itu gambar generik
+                # (sering stock photo yang sama dua kali) di atas daftar produk.
+                product_images_idx = {}
+                for _p in generated_products_data:
+                    _slug = _p.get("slug", "")
+                    if _slug:
+                        product_images_idx[_slug] = await _upload_visual(f"{brand}_{_slug}_banner.jpg")
+                if any(product_images_idx.values()):
+                    banner_url_idx = stock_url_idx = ""
+                else:
+                    banner_bytes_idx = _read_image(os.path.join(visual_dir, f"{brand}_produk_banner.jpg"))
+                    stock_bytes_idx  = _read_image(os.path.join(visual_dir, f"{brand}_produk_stock.jpg"))
+                    banner_url_idx   = await wp_client.upload_media(f"{brand}_produk_banner.jpg", banner_bytes_idx) if banner_bytes_idx else ""
+                    stock_url_idx    = await wp_client.upload_media(f"{brand}_produk_stock.jpg",  stock_bytes_idx)  if stock_bytes_idx  else ""
 
                 _, html_idx, _ = PageBuilder.build_html_content(
                     page_type="produk", data=produk_index_data,
@@ -1049,7 +1248,8 @@ async def run_pipeline(
                 )
                 elementor_json_idx = build_produk_index(
                     produk_index_data, banner_url=banner_url_idx, stock_url=stock_url_idx,
-                    primary_color=primary_color, template=resolved_template
+                    primary_color=primary_color, template=resolved_template,
+                    product_images=product_images_idx
                 )
                 produk_parent    = await wp_client.create_page(
                     title="Produk", content=html_idx, slug="produk", elementor_json=elementor_json_idx
@@ -1062,10 +1262,8 @@ async def run_pipeline(
                 prod_slug = prod_data.get("slug", f"produk-{prod_index + 1}")
                 print(f"\n[*] Mendeploy Produk: {prod_name}")
 
-                prod_banner_bytes = _read_image(os.path.join(visual_dir, f"{brand}_{prod_slug}_banner.jpg"))
-                prod_stock_bytes  = _read_image(os.path.join(visual_dir, f"{brand}_{prod_slug}_stock.jpg"))
-                prod_banner_url   = await wp_client.upload_media(f"{brand}_{prod_slug}_banner.jpg", prod_banner_bytes) if prod_banner_bytes else ""
-                prod_stock_url    = await wp_client.upload_media(f"{brand}_{prod_slug}_stock.jpg",  prod_stock_bytes)  if prod_stock_bytes  else ""
+                prod_banner_url   = await _upload_visual(f"{brand}_{prod_slug}_banner.jpg")
+                prod_stock_url    = await _upload_visual(f"{brand}_{prod_slug}_stock.jpg")
 
                 prod_nav_title, prod_html_content, _ = PageBuilder.build_product_page_html(
                     product_data=prod_data, banner_url=prod_banner_url,
@@ -1090,6 +1288,11 @@ async def run_pipeline(
                     "name": prod_nav_title,
                     "link": prod_result.get("link", ""),
                 })
+                _actual = prod_result.get("link", "")
+                if (not append_mode and _actual and prod_index < len(predicted_product_links)
+                        and _actual.rstrip("/") != predicted_product_links[prod_index].rstrip("/")):
+                    print(f"    [!] Link produk di home ({predicted_product_links[prod_index]}) beda dengan "
+                          f"halaman sebenarnya ({_actual}) — perbaiki tombol di home lewat Elementor.")
 
     # ── [3] Isi / Update item nav menu ──────────────────────────────────────
     # - Full pipeline: hapus semua item lama, rebuild dari nol.
@@ -1122,20 +1325,25 @@ async def run_pipeline(
         print("\n[*] APPEND MODE — melewati deploy Global Header & Footer (sudah ada).")
     else:
         print("\n[*] Mendeploy Global Header & Footer via ElementsKit...")
+        logo_url = ""
+        if brand_meta.get("logo_file") and os.path.exists(logo_path):
+            logo_url = await wp_client.upload_media(f"{brand}_logo.png", _read_image(logo_path),
+                                                    mime_type="image/png")
         await wp_client.create_elementskit_template(
             hf_type="header",
-            title=f"{brand.capitalize()} – Global Header",
+            title=f"{brand_display} – Global Header",
             elementor_json=build_global_header(
-                brand_name=brand,
+                brand_name=brand_display,
                 primary_color=primary_color,
                 base_url=wp_client.base_url,
                 menu_slug=nav_menu_slug,
+                logo_url=logo_url,
             ),
         )
         await wp_client.create_elementskit_template(
             hf_type="footer",
-            title=f"{brand.capitalize()} – Global Footer",
-            elementor_json=build_global_footer(brand_name=brand),
+            title=f"{brand_display} – Global Footer",
+            elementor_json=build_global_footer(brand_name=brand_display, brand_slug=brand),
         )
         print("[✓] Global Header & Footer berhasil dideploy.\n")
 

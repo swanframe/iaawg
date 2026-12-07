@@ -2,6 +2,7 @@ import asyncio
 import re
 from playwright.async_api import async_playwright
 from bs4 import BeautifulSoup
+from visual.brand_assets import collect_page_assets
 
 # Penanda conditional comment IE ("<![if IE]>", "<![endif]-->") di luar komentar.
 # Browser menganggapnya bogus comment, tapi html.parser Python mencari penutup "]>"
@@ -57,12 +58,20 @@ class BaseScraper:
         # Opsional per run (checkbox "Pakai Browser Sungguhan" / --real-browser),
         # karena lebih lambat dan memunculkan jendela browser di taskbar.
         self.real_browser = real_browser
+        # Logo, brand spelling and content images of the last scraped page
+        # (visual/brand_assets.py). Empty when the scrape failed.
+        self.last_assets = {}
+        # Only the homepage logo is used; the pipeline turns this off after the
+        # homepage, so product pages do not spend time on a logo.
+        self.collect_logo = True
 
     async def scrape_url(self, url: str) -> str:
         """
         Mengambil konten HTML dari URL menggunakan Playwright (headless).
         Dilengkapi dengan mekanisme Retry hingga 3 kali.
+        Setelah berhasil, aset brand halaman itu tersedia di self.last_assets.
         """
+        self.last_assets = {}
         url = url.strip()
         if not url.startswith(("http://", "https://")):
             url = f"https://{url}"
@@ -111,6 +120,7 @@ class BaseScraper:
                     await asyncio.sleep(3)
                     content = await page.content()
                     if content and len(content) > 1000:  # Validasi awal bahwa HTML terunduh cukup besar
+                        self.last_assets = await collect_page_assets(page, logo=self.collect_logo)
                         return content
                 except Exception as e:
                     print(f"    [!] Percobaan {attempt} gagal: {str(e)}")

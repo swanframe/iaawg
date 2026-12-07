@@ -340,6 +340,7 @@ class WordPressClient:
                         f"[ElementsKit] ✓ Global {hf_type} berhasil dideploy: "
                         f"'{title}'  (ID: {result.get('id')})"
                     )
+                    await self._activate_elementskit_template(client, result.get("id"), title, hf_type)
                     return result
                 else:
                     print(
@@ -350,6 +351,39 @@ class WordPressClient:
             except Exception as exc:
                 print(f"[ElementsKit Error] Kendala jaringan: {exc}")
                 return {}
+
+    async def _activate_elementskit_template(self, client, template_id, title: str, hf_type: str):
+        """
+        Aktifkan template untuk seluruh situs. ElementsKit Lite hanya merender
+        header/footer yang punya meta elementskit_template_activation=yes,
+        elementskit_template_type, dan elementskit_template_condition_a; meta itu
+        tidak bisa diisi lewat wp/v2, jadi sebelumnya operator harus mengaktifkannya
+        manual di wp-admin (ElementsKit → Header Footer). Endpoint ini yang dipakai
+        modal wp-admin tersebut (butuh user dengan manage_options).
+        """
+        if not template_id:
+            return
+        try:
+            r = await client.get(
+                f"{self.base_url}/wp-json/elementskit/v1/my-template/update/{template_id}",
+                params={"title": title, "activation": "yes", "type": hf_type,
+                        "condition_a": "entire_site", "condition_singular": "",
+                        "condition_singular_id": ""},
+                headers=self.headers,
+            )
+            saved = False
+            if r.status_code == 200:
+                try:
+                    saved = bool((r.json() or {}).get("saved"))
+                except Exception:
+                    saved = False
+            if saved:
+                print(f"[ElementsKit] ✓ {hf_type.capitalize()} diaktifkan untuk seluruh situs.")
+            else:
+                print(f"[ElementsKit] [!] Gagal mengaktifkan {hf_type} ({r.status_code}) — aktifkan manual: "
+                      f"wp-admin → ElementsKit → Header Footer.")
+        except Exception as exc:
+            print(f"[ElementsKit] [!] Gagal mengaktifkan {hf_type}: {exc} — aktifkan manual di wp-admin.")
 
     # ─────────────────────────────────────────────────────────────────────────
     # Navigation Menus
@@ -681,16 +715,25 @@ class WordPressClient:
     # Contact Form 7
     # ─────────────────────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _cf7_fallback(form_id: str, title: str) -> str:
+        """The form CF7 already had (its default 'Contact form 1') when ours could not be made."""
+        if form_id:
+            print(f"[WordPress] Memakai form CF7 yang sudah ada: '{title}' (ID: {form_id}) — "
+                  "label bawaan CF7, ganti di CF7 Admin kalau perlu.")
+        return form_id
+
     async def create_cf7_form(self, brand_name: str) -> str:
         """
         Mengembalikan ID Contact Form 7 untuk digunakan di shortcode halaman kontak.
         Strategi 3 langkah agar handal di semua versi CF7:
 
-          1. GET  — Ambil daftar form yang ada. Prioritas: form berjudul
-                    'Hubungi Kami'. Jika tidak ada, gunakan form pertama yang
-                    ditemukan (CF7 selalu menginstall 'Formulir kontak 1' secara
-                    default — form ini langsung bisa digunakan).
-          2. POST — Buat form baru hanya jika daftar benar-benar kosong.
+          1. GET  — Ambil daftar form yang ada; form berjudul 'Hubungi Kami'
+                    langsung dipakai.
+          2. POST — Kalau belum ada, buat form 'Hubungi Kami' (label Indonesia,
+                    email ke <brand>@ilogoindonesia.com). Form bawaan CF7
+                    ('Contact form 1', label Inggris, email ke admin WP) hanya
+                    dipakai kalau POST gagal.
           3. GET  — Jika POST berhasil tapi ID-nya null (quirk beberapa versi CF7),
                     lakukan GET ulang untuk mengambil ID form yang baru dibuat.
 
@@ -768,19 +811,20 @@ class WordPressClient:
 
         async with httpx.AsyncClient(timeout=20.0) as client:
 
-            # ── Step 1: GET — gunakan form yang sudah ada ────────────────────
+            # ── Step 1: GET — pakai form 'Hubungi Kami' kalau sudah ada ──────
+            fallback_id, fallback_title = "", ""
             try:
                 r = await client.get(base_url, headers=self.headers)
                 if r.status_code == 200:
                     fid, found_title = _extract_id_from_list(r.json())
-                    if fid:
+                    if fid and found_title == TARGET_TITLE:
                         print(f"[WordPress] CF7 form ditemukan — '{found_title}' (ID: {fid})")
                         return fid
-                    # Jika fid kosong, daftar kosong → lanjut ke POST
+                    fallback_id, fallback_title = fid, found_title
             except Exception as e:
                 print(f"[WordPress Warning] Gagal GET daftar CF7 form: {e}")
 
-            # ── Step 2: POST — buat form baru (hanya jika daftar kosong) ─────
+            # ── Step 2: POST — buat form 'Hubungi Kami' ──────────────────────
             try:
                 r = await client.post(base_url, json=payload, headers=self.headers)
                 if r.status_code in [200, 201]:
@@ -805,20 +849,20 @@ class WordPressClient:
                         "    Solusi: Buka CF7 Admin → Tambah Baru → beri judul 'Hubungi Kami'\n"
                         "    → Simpan. Pipeline berikutnya akan otomatis menemukan form ini."
                     )
-                    return ""
+                    return self._cf7_fallback(fallback_id, fallback_title)
                 else:
                     print(
                         f"[WordPress Warning] Gagal membuat CF7 form: "
                         f"{r.status_code} - {r.text[:300]}\n"
                         "    Solusi: Buka CF7 Admin → Tambah Baru → beri judul 'Hubungi Kami'."
                     )
-                    return ""
+                    return self._cf7_fallback(fallback_id, fallback_title)
             except Exception as e:
                 print(
                     f"[WordPress Warning] Kendala jaringan saat membuat CF7 form: {e}\n"
                     "    Solusi: Buka CF7 Admin → Tambah Baru → beri judul 'Hubungi Kami'."
                 )
-                return ""
+                return self._cf7_fallback(fallback_id, fallback_title)
 
     # ─────────────────────────────────────────────────────────────────────────
     # Media (unchanged from original)

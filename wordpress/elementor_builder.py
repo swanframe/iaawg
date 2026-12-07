@@ -32,6 +32,39 @@ def _lighten(hex_color, pct=0.88):
     )
 
 
+def _disp(name):
+    """Brand name for display: keep the brand's own capitals ("SonicWall", "eMudhra"),
+    capitalize only a name typed all lowercase ("aryaka" -> "Aryaka")."""
+    name = (name or "").strip()
+    return name if any(c.isupper() for c in name) else name.capitalize()
+
+
+def _why_header(brand, intro, size_px=30, weight="700", gap=12, text_px=15, max_width=0):
+    """
+    Heading "Mengapa <Brand> Indonesia?" plus an optional intro line (the home
+    prompt's why_intro). The intro used to be closing_statement, which the closing
+    CTA shows again, so the same sentence appeared twice on the home page.
+    """
+    elements = [_heading(f"Mengapa {brand} Indonesia?", tag="h2", align="center",
+                         color="#0F172A", size_px=size_px, weight=weight)]
+    if intro:
+        width = f"max-width:{max_width}px;margin:0 auto;" if max_width else ""
+        elements += [_spacer(gap), _text(
+            f"<p style='text-align:center;font-size:{text_px}px;color:#64748B;"
+            f"line-height:1.7;{width}'>{intro}</p>",
+            color="#64748B", size_px=text_px)]
+    return elements
+
+
+def _email_local(data_or_name):
+    """Local part of the brand email (<slug>@ilogoindonesia.com), from the brand slug."""
+    if isinstance(data_or_name, dict):
+        name = data_or_name.get("_brand_slug") or data_or_name.get("_brand_name", "brand")
+    else:
+        name = data_or_name or "brand"
+    return name.lower()
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Elementor node primitives
 # ─────────────────────────────────────────────────────────────────────────────
@@ -98,17 +131,28 @@ def _button(label, align="center", bg="#1E7E34", text_color="#FFFFFF",
     return _widget("button", settings)
 
 
-def _image(url, alt="", height_px=360, border_radius=8):
-    return _widget("image", {
+def _image(url, alt="", height_px=360, border_radius=8, fit="cover"):
+    """
+    fit="contain" shows the whole image inside the fixed height (no crop). Use it for
+    the brand's own banners and product images: they often carry text, which the
+    default "cover" crop cuts off, and a fixed height keeps cards and columns aligned.
+    height_px=None drops the fixed height (the image keeps its own aspect ratio).
+    """
+    settings = {
         "image": {"url": url, "alt": alt},
         "image_size": "full",
         "width": {"unit": "%", "size": 100},
-        "height": {"unit": "px", "size": height_px},
-        "object_fit": "cover",
         "border_radius": {"unit": "px", "top": str(border_radius),
                           "right": str(border_radius), "bottom": str(border_radius),
                           "left": str(border_radius), "isLinked": True},
-    })
+    }
+    if height_px:
+        settings["height"] = {"unit": "px", "size": height_px}
+        # Elementor's control is "object-fit"; without it a fixed height stretches the
+        # image. "object_fit" is kept so pages built before this fix keep their data shape.
+        settings["object-fit"] = fit
+        settings["object_fit"] = fit
+    return _widget("image", settings)
 
 
 def _spacer(h=24):
@@ -165,16 +209,40 @@ def _cf7_style_widget(pc):
     return _widget("text-editor", {"editor": css})
 
 
-def _icon_widget(icon_value, library="eicon", view="stacked", shape="circle",
+# Elementor's own "eicon" font is loaded only in the editor, not on the public page,
+# so eicon icons showed as empty circles and list items without checkmarks (pilot,
+# 2026-12-07). Font Awesome 5 (bundled with Elementor Free) is loaded wherever an
+# icon uses it, so every eicon is mapped to its Font Awesome counterpart.
+_EICON_TO_FA = {
+    "eicon-check":          ("fas fa-check", "fa-solid"),
+    "eicon-check-circle":   ("fas fa-check-circle", "fa-solid"),
+    "eicon-check-circle-o": ("far fa-check-circle", "fa-regular"),
+    "eicon-arrow-right":    ("fas fa-arrow-right", "fa-solid"),
+    "eicon-chevron-right":  ("fas fa-chevron-right", "fa-solid"),
+    "eicon-envelope":       ("fas fa-envelope", "fa-solid"),
+    "eicon-star":           ("fas fa-star", "fa-solid"),
+    "eicon-person":         ("fas fa-user", "fa-solid"),
+    "eicon-menu-bar":       ("fas fa-bars", "fa-solid"),
+}
+
+
+def _fa_icon(icon_value, library):
+    if icon_value.startswith("eicon-"):
+        return _EICON_TO_FA.get(icon_value, ("fas fa-check", "fa-solid"))
+    return icon_value, library
+
+
+def _icon_widget(icon_value, library="fa-solid", view="stacked", shape="circle",
                  primary_color="#1E7E34", secondary_color="#FFFFFF",
                  size_px=20, align="left"):
     """
-    Standalone Elementor icon widget using Elementor's built-in eicon set —
-    always available in Elementor Free, no Font Awesome required.
+    Standalone Elementor icon widget (Font Awesome; eicon names are mapped, see
+    _EICON_TO_FA).
     view:    'default' (icon only), 'stacked' (filled bg), 'framed' (border)
     primary_color:   background (stacked/framed) or icon color (default)
     secondary_color: icon color (stacked) or background (framed)
     """
+    icon_value, library = _fa_icon(icon_value, library)
     return _widget("icon", {
         "selected_icon":   {"value": icon_value, "library": library},
         "view":            view,
@@ -186,15 +254,15 @@ def _icon_widget(icon_value, library="eicon", view="stacked", shape="circle",
     })
 
 
-def _icon_list(items, icon_color, icon_value="eicon-check", icon_library="eicon",
+def _icon_list(items, icon_color, icon_value="fas fa-check", icon_library="fa-solid",
                text_color="#374151", size_px=13, gap_px=10):
     """
     Elementor native icon-list widget.
     Icon and text are stored as separate fields — independently editable
     in the Elementor panel without touching any HTML.
-    Uses Elementor's built-in eicon set (always available, no Font Awesome needed).
-    Common icon_value options: 'eicon-check', 'eicon-arrow-right', 'eicon-chevron-right'
+    Font Awesome icons; eicon names are mapped (see _EICON_TO_FA).
     """
+    icon_value, icon_library = _fa_icon(icon_value, icon_library)
     list_items = [
         {
             "_id": _id(),
@@ -307,21 +375,32 @@ def _uc_html(use_cases, size=13):
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _header_section(brand_name: str = "", primary_color: str = "#1E7E34",
-                    base_url: str = "", menu_slug: str = ""):
+                    base_url: str = "", menu_slug: str = "", logo_url: str = ""):
     """
     Sticky top navigation bar.
-    Kolom kiri  : nama brand sebagai link ke homepage (absolute URL agar
-                  benar di localhost subdirectory maupun server produksi).
+    Kolom kiri  : logo brand (kalau ada logo_url) atau nama brand sebagai teks,
+                  link ke homepage (absolute URL agar benar di localhost
+                  subdirectory maupun server produksi).
     Kolom kanan : ElementsKit Nav Menu widget (ekit-nav-menu, Free tier).
                   Membaca WordPress nav menu via slug-nya — dropdown produk
                   dirender secara native tanpa CSS/JS custom.
     Dideploy SEKALI via ElementsKit template — berlaku global di seluruh situs.
     """
-    name = brand_name.capitalize() if brand_name else "Brand"
+    name = _disp(brand_name) if brand_name else "Brand"
     bu   = base_url.rstrip("/") if base_url else ""
 
-    logo_col = _column(30, [
-        _widget("heading", {
+    if logo_url:
+        logo_widget = _widget("image", {
+            "image": {"url": logo_url, "id": "", "alt": f"{name} Indonesia"},
+            "image_size": "full",
+            "align": "left",
+            "link_to": "custom",
+            "link": {"url": bu + "/", "is_external": False, "nofollow": False},
+            "height": {"unit": "px", "size": 44},
+            "object-fit": "contain",
+        })
+    else:
+        logo_widget = _widget("heading", {
             "title": (
                 "<a href='" + bu + "/' style='text-decoration:none;"
                 "color:" + primary_color + ";font-weight:800;font-size:20px;"
@@ -330,7 +409,7 @@ def _header_section(brand_name: str = "", primary_color: str = "#1E7E34",
             "header_size": "p",
             "align": "left",
         })
-    ])
+    logo_col = _column(30, [logo_widget])
 
     nav_col = _column(70, [
         _widget("ekit-nav-menu", {
@@ -423,9 +502,9 @@ def _header_section(brand_name: str = "", primary_color: str = "#1E7E34",
 # Footer — rebuilt as a proper 3-column Elementor section (not HTML injection)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _footer_section(brand_name=""):
-    name  = brand_name.capitalize() if brand_name else "Brand"
-    email = brand_name.lower() if brand_name else "brand"
+def _footer_section(brand_name="", brand_slug=""):
+    name  = _disp(brand_name) if brand_name else "Brand"
+    email = _email_local(brand_slug or brand_name)
 
     def _footer_col(widgets, right_pad="20", left_pad="0"):
         return _column(33, widgets, extra_settings={
@@ -538,7 +617,7 @@ def _footer_section(brand_name=""):
 
 def _prestige_home(data, banner_url, stock_url, pc, contact_url=""):
     vps   = data.get("value_propositions", [])
-    brand = data.get("_brand_name", "Brand").capitalize()
+    brand = _disp(data.get("_brand_name", "Brand"))
     sections = []
 
     # ── Hero — white, 2-col split (text left, image right) ───────────────────
@@ -556,26 +635,16 @@ def _prestige_home(data, banner_url, stock_url, pc, contact_url=""):
                 align="left", bg=pc, size_px=16, pad_v=14, pad_h=32, url=contact_url),
     ])
     img_col = _column(50, [
-        _image(banner_url, "Hero", 380, border_radius=16) if banner_url else _spacer(10)
+        _image(banner_url, "Hero", 380, border_radius=16, fit="contain") if banner_url else _spacer(10)
     ])
     sections.append(_section(_sec("#FFFFFF", pt=80, pr=60, pb=80, pl=60),
                               [text_col, img_col]))
 
-    # ── Value Props — "Mengapa {brand}?" header + 3 cards ────────────────────
+    # ── Value Props — "Mengapa {brand} Indonesia?" header + 3 cards ─────────
     if vps:
         sections.append(_section(_sec("#F8FAFC", pt=60, pr=60, pb=0, pl=60), [
-            _column(100, [
-                _heading(f"Mengapa {brand}?", tag="h2", align="center",
-                         color="#0F172A", size_px=30, weight="700"),
-                _spacer(12),
-                _text(
-                    "<p style='text-align:center;color:#64748B;font-size:15px;"
-                    f"line-height:1.7;'>"
-                    f"{data.get('closing_statement', 'Dipercaya untuk melindungi dan mengelola infrastruktur IT bisnis Anda.')}"
-                    "</p>",
-                    color="#64748B", size_px=15
-                ),
-            ])
+            _column(100, _why_header(brand, data.get("why_intro", ""),
+                                     size_px=30, weight="700", gap=12, text_px=15))
         ]))
         cols = []
         vp_list = vps[:3]
@@ -675,7 +744,7 @@ def _prestige_solusi(data, banner_url, stock_url, pc, contact_url=""):
         ),
     ])
     img_col = _column(50, [
-        _image(banner_url, "Solusi", 380, border_radius=16) if banner_url else _spacer(10)
+        _image(banner_url, "Solusi", 380, border_radius=16, fit="contain") if banner_url else _spacer(10)
     ])
     sections.append(_section(
         _sec("#0F172A", pt=80, pr=60, pb=80, pl=60),
@@ -692,15 +761,10 @@ def _prestige_solusi(data, banner_url, stock_url, pc, contact_url=""):
                 f"margin:0 0 10px;'>Implementasi &amp; Industri</p>",
                 size_px=11
             ),
+            # No intro paragraph here: the hero above already shows data["intro"],
+            # and repeating it was a duplicate on every prestige Solusi page.
             _heading(data.get("section_heading", ""), tag="h2",
                      align="center", color="#0F172A", size_px=28, weight="700"),
-            _spacer(6),
-            _text(
-                f"<p style='font-size:15px;color:#64748B;line-height:1.7;"
-                f"text-align:center;max-width:560px;margin:0 auto;'>"
-                f"{data.get('intro', 'Solusi terstruktur untuk setiap industri dan kebutuhan IT Anda.')}</p>",
-                color="#64748B", size_px=15
-            ),
         ])
     ]))
 
@@ -796,7 +860,7 @@ def _prestige_solusi(data, banner_url, stock_url, pc, contact_url=""):
 
 def _prestige_contact(data, pc, cf7_form_id=""):
     brand = data.get("_brand_name", "brand")
-    email = f"{brand.lower()}@ilogoindonesia.com"
+    email = f"{_email_local(data)}@ilogoindonesia.com"
 
     # ── Section 1: Header (+ injected CF7 CSS) ───────────────────────────────
     header_sec = _section(_sec("#FFFFFF", pt=80, pr=60, pb=40, pl=60), [
@@ -832,7 +896,7 @@ def _prestige_contact(data, pc, cf7_form_id=""):
             size_px=14
         ),
         _spacer(28),
-        # Email — eicon-envelope: confirmed native Elementor Free icon
+        # Email — eicon-envelope (mapped to Font Awesome, see _EICON_TO_FA)
         _icon_list(
             items=[email],
             icon_value="eicon-envelope",
@@ -938,6 +1002,9 @@ def _prestige_product(prod, banner_url, stock_url, pc, contact_url="", cta_butto
             "background_attachment": "scroll",
             "background_overlay_background": "classic",
             "background_overlay_color": "rgba(15,23,42,0.72)",
+            # Elementor's overlay opacity defaults to 0.5, which left only ~36% darkening:
+            # white text was unreadable on a light product image (a UI screenshot).
+            "background_overlay_opacity": {"unit": "px", "size": 1},
             "padding": {
                 "unit": "px",
                 "top": "80", "right": "60",
@@ -1072,7 +1139,7 @@ def _prestige_product(prod, banner_url, stock_url, pc, contact_url="", cta_butto
 
 def _clarity_home(data, banner_url, stock_url, pc, contact_url=""):
     lite  = _lighten(pc, 0.90)
-    brand = data.get("_brand_name", "Brand").capitalize()
+    brand = _disp(data.get("_brand_name", "Brand"))
     vps   = data.get("value_propositions", [])
     sections = []
 
@@ -1104,22 +1171,12 @@ def _clarity_home(data, banner_url, stock_url, pc, contact_url=""):
         sections.append(_section(_sec("#F8FAFC", pt=40, pb=40, pr=80, pl=80),
                                  [_column(100, [_image(banner_url, "", 400)])]))
 
-    # ── 3. Value props — "Mengapa {brand}?" header + 3 numbered columns ───────
+    # ── 3. Value props — "Mengapa {brand} Indonesia?" header + 3 numbered columns
     if vps:
         # Section header row — same #F8FAFC bg merges visually with card row below
-        vp_subtitle = data.get("closing_statement", "")
-        header_elements = [
-            _heading(f"Mengapa {brand}?", tag="h2", align="center",
-                     color="#0F172A", size_px=32, weight="800"),
-        ]
-        if vp_subtitle:
-            header_elements.append(_spacer(10))
-            header_elements.append(_text(
-                f"<p style='text-align:center;font-size:15px;color:#64748B;"
-                f"line-height:1.7;max-width:560px;margin:0 auto;'>"
-                f"{vp_subtitle}</p>",
-                color="#64748B", size_px=15
-            ))
+        header_elements = _why_header(brand, data.get("why_intro", ""),
+                                      size_px=32, weight="800", gap=10, text_px=15,
+                                      max_width=560)
         sections.append(_section(_sec("#F8FAFC", pt=64, pr=80, pb=0, pl=80),
                                  [_column(100, header_elements)]))
 
@@ -1274,7 +1331,7 @@ def _clarity_solusi(data, banner_url, stock_url, pc, contact_url=""):
 
 def _clarity_contact(data, pc, cf7_form_id=""):
     brand = data.get("_brand_name", "brand")
-    email = f"{brand.lower()}@ilogoindonesia.com"
+    email = f"{_email_local(data)}@ilogoindonesia.com"
 
     # ── Section 1: Centered header (+ injected CF7 CSS) ──────────────────────
     header_sec = _section(_sec("#FFFFFF", pt=80, pr=80, pb=40, pl=80), [
@@ -1398,7 +1455,7 @@ def _clarity_product(prod, banner_url, stock_url, pc, contact_url="", cta_button
     # ── 2. Hero image — single banner with breathing room (stock omitted) ─────
     if banner_url:
         sections.append(_section(_sec("#F8FAFC", pt=40, pb=40, pr=80, pl=80),
-                                 [_column(100, [_image(banner_url, name, 400)])]))
+                                 [_column(100, [_image(banner_url, name, 400, fit="contain")])]))
 
     # ── 3. Description — max-width constrained centered block ─────────────────
     if desc:
@@ -1490,7 +1547,7 @@ def _momentum_home(data, banner_url, stock_url, pc, contact_url=""):
     dark     = _darken(pc, 0.35)
     lite     = _lighten(pc, 0.90)   # very light brand tint for VP strip bg
     pc_light = _lighten(pc, 0.55)   # readable accent color on dark backgrounds
-    brand    = data.get("_brand_name", "Brand").capitalize()
+    brand    = _disp(data.get("_brand_name", "Brand"))
     vps      = data.get("value_propositions", [])
     sections = []
 
@@ -1519,7 +1576,7 @@ def _momentum_home(data, banner_url, stock_url, pc, contact_url=""):
                 size_px=15, pad_v=13, pad_h=30, url=contact_url),
     ])
     img_col = _column(45, [
-        _image(banner_url, "Hero", 380, border_radius=12)
+        _image(banner_url, "Hero", 380, border_radius=12, fit="contain")
         if banner_url else _spacer(10)
     ])
     sections.append(_section(
@@ -1555,17 +1612,8 @@ def _momentum_home(data, banner_url, stock_url, pc, contact_url=""):
                     "isLinked": False,
                 },
             },
-            [_column(100, [
-                _heading(f"Mengapa {brand}?", tag="h2", align="center",
-                         color="#0F172A", size_px=28, weight="700"),
-                _spacer(6),
-                _text(
-                    f"<p style='text-align:center;font-size:14px;color:#64748B;"
-                    f"line-height:1.7;'>"
-                    f"{data.get('closing_statement', '')}</p>",
-                    color="#64748B", size_px=14
-                ),
-            ])]
+            [_column(100, _why_header(brand, data.get("why_intro", ""),
+                                      size_px=28, weight="700", gap=6, text_px=14))]
         ))
 
         # 3-col icon card row
@@ -1716,7 +1764,7 @@ def _momentum_solusi(data, banner_url, stock_url, pc, contact_url=""):
         }),
     ])
     img_col = _column(45, [
-        _image(banner_url, "Solusi", 380, border_radius=12)
+        _image(banner_url, "Solusi", 380, border_radius=12, fit="contain")
         if banner_url else _spacer(10)
     ])
     sections.append(_section(
@@ -1863,7 +1911,7 @@ def _momentum_contact(data, pc, cf7_form_id=""):
     dark  = _darken(pc, 0.35)
     light = _lighten(pc, 0.55)
     brand = data.get("_brand_name", "brand")
-    email = f"{brand.lower()}@ilogoindonesia.com"
+    email = f"{_email_local(data)}@ilogoindonesia.com"
 
     # ── Section 1: Dark energetic header (+ injected CF7 CSS) ────────────────
     header_sec = _section({**_sec(dark, pt=48, pr=80, pb=48, pl=80)}, [
@@ -1892,7 +1940,7 @@ def _momentum_contact(data, pc, cf7_form_id=""):
             "typography_line_height": {"unit": "em", "size": 1.85},
         }),
         _spacer(28),
-        # Email — eicon-envelope: confirmed native Elementor Free icon
+        # Email — eicon-envelope (mapped to Font Awesome, see _EICON_TO_FA)
         _icon_list(
             items=[email],
             icon_value="eicon-envelope",
@@ -1994,7 +2042,7 @@ def _momentum_product(prod, banner_url, stock_url, pc, contact_url="", cta_butto
                 size_px=14, pad_v=11, pad_h=24, url=contact_url),
     ])
     img_col = _column(45, [
-        _image(banner_url, name, 360, border_radius=12)
+        _image(banner_url, name, 360, border_radius=12, fit="contain")
         if banner_url else _spacer(10)
     ])
     sections.append(_section(
@@ -2131,7 +2179,9 @@ def _momentum_product(prod, banner_url, stock_url, pc, contact_url="", cta_butto
 # Shared produk index builder
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _produk_index_sections(data, banner_url, stock_url, pc, t):
+def _produk_index_sections(data, banner_url, stock_url, pc, t, product_images=None):
+    """product_images: {slug: image_url} → shown on each product card."""
+    product_images = product_images or {}
     dark = _darken(pc, 0.35)
 
     if t == "prestige":
@@ -2186,10 +2236,17 @@ def _produk_index_sections(data, banner_url, stock_url, pc, t):
             link    = f"{slug}/" if slug else "#"
 
             arrow  = "&#8594;"   # →
+            img_url = product_images.get(slug, "")
+            img_html = (
+                f"<img src='{img_url}' alt='{name}' style='width:100%;height:180px;"
+                f"object-fit:contain;display:block;margin:0 0 16px;border-radius:8px;'>"
+                if img_url else ""
+            )
             card_html = (
                 f"<div style='border-top:3px solid {pc};"
                 f"border-radius:10px;background:#FFFFFF;"
                 f"border:1px solid #E2E8F0;padding:24px;height:100%;box-sizing:border-box;'>"
+                f"{img_html}"
                 f"<h3 style='font-size:17px;font-weight:700;color:#0F172A;"
                 f"margin:0 0 6px;'>{name}</h3>"
                 f"<p style='font-size:13px;color:{pc};font-weight:600;"
@@ -2281,7 +2338,7 @@ def _catalog_overview_sections(catalog_groups: dict, brand: str,
     sections = [
         _section(hero_bg, [_column(100, [
             _heading(
-                f"Produk & Katalog {brand.capitalize()} Indonesia",
+                f"Produk & Katalog {_disp(brand)} Indonesia",
                 tag="h1", align=h_align, color=h_color, size_px=40, weight="700"
             ),
             _spacer(12),
@@ -2631,13 +2688,145 @@ def _append_footer(sections, brand_name=""):
     return sections
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Home extras (all templates): product section + more calls to action.
+# The operator added these by hand on every generated site (aryaka, 2026-07..10):
+# a product list with official images and a button per product, a second hero
+# button, and a button after the "Mengapa" cards.
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _outline_button(label, url, pc, on_dark=False, align="left"):
+    color = "#FFFFFF" if on_dark else pc
+    settings = {
+        "text": label,
+        "align": align,
+        "background_color": "rgba(0,0,0,0)",
+        "button_text_color": color,
+        "border_border": "solid",
+        "border_width": {"unit": "px", "top": "2", "right": "2",
+                         "bottom": "2", "left": "2", "isLinked": True},
+        "border_color": color,
+        "border_radius": {"unit": "px", "top": "6", "right": "6",
+                          "bottom": "6", "left": "6", "isLinked": True},
+        "typography_font_size": {"unit": "px", "size": 15},
+        "typography_font_weight": "600",
+        "padding": {"unit": "px", "top": "12", "right": "30",
+                    "bottom": "12", "left": "30", "isLinked": False},
+    }
+    if url:
+        settings["link"] = {"url": url, "is_external": False, "nofollow": False}
+    return _widget("button", settings)
+
+
+def _walk_widgets(node):
+    for el in node.get("elements", []):
+        if el.get("elType") == "widget":
+            yield node, el
+        else:
+            yield from _walk_widgets(el)
+
+
+def _add_hero_secondary_button(hero_section, label, url, pc, on_dark, centered):
+    """Put a second (outline) button next to the first button of the hero."""
+    for column, widget in _walk_widgets(hero_section):
+        if widget.get("widgetType") != "button":
+            continue
+        inline = {"_element_width": "auto",
+                  "_margin": {"unit": "px", "top": "0", "right": "12",
+                              "bottom": "8", "left": "0", "isLinked": False}}
+        widget["settings"].update(inline)
+        second = _outline_button(label, url, pc, on_dark=on_dark,
+                                 align="center" if centered else "left")
+        second["settings"].update(inline)
+        idx = column["elements"].index(widget)
+        column["elements"].insert(idx + 1, second)
+        if centered:
+            column["settings"]["align"] = "center"
+        return True
+    return False
+
+
+def _add_cta_after_value_props(sections, label, url, pc):
+    """Button row right after the "Mengapa ..." cards."""
+    for i, sec in enumerate(sections):
+        titles = [w["settings"].get("title", "") for _, w in _walk_widgets(sec)
+                  if w.get("widgetType") == "heading"]
+        if any(str(t).startswith("Mengapa") for t in titles) and i + 1 < len(sections):
+            cards = sections[i + 1]
+            bg = cards["settings"].get("background_color", "#F8FAFC")
+            pad = cards["settings"].get("padding")
+            if isinstance(pad, dict):
+                pad["bottom"] = "28"
+            row = _section(_sec(bg, pt=0, pr=60, pb=56, pl=60), [
+                _column(100, [_button(label, align="center", bg=pc, size_px=15,
+                                      pad_v=13, pad_h=32, url=url)])
+            ])
+            sections.insert(i + 2, row)
+            return True
+    return False
+
+
+def _home_products_sections(products, brand, pc, produk_url="", intro=""):
+    """
+    "Produk <Brand> Indonesia": a card per product (official image, name, tagline,
+    "Pelajari Selengkapnya" button to its page), then "Lihat Semua Produk".
+    products: [{"name", "tagline", "image_url", "link"}]
+    """
+    header = [
+        _heading(f"Produk {brand} Indonesia", tag="h2", align="center",
+                 color="#0F172A", size_px=30, weight="700"),
+    ]
+    if intro:
+        header += [_spacer(10), _text(
+            f"<p style='text-align:center;color:#64748B;font-size:15px;line-height:1.7;"
+            f"max-width:720px;margin:0 auto;'>{intro}</p>",
+            color="#64748B", size_px=15)]
+    sections = [_section(_sec("#FFFFFF", pt=64, pr=60, pb=12, pl=60), [_column(100, header)])]
+
+    per_row = 2 if len(products) in (2, 4) else 3
+    width = 50 if per_row == 2 else 33.33
+    for start in range(0, len(products), per_row):
+        chunk = products[start:start + per_row]
+        cols = []
+        for p in chunk:
+            widgets = []
+            if p.get("image_url"):
+                widgets += [_image(p["image_url"], p.get("name", ""), 190, border_radius=10, fit="contain"), _spacer(14)]
+            widgets.append(_heading(p.get("name", ""), tag="h3", align="left",
+                                    color="#0F172A", size_px=18, weight="700"))
+            if p.get("tagline"):
+                widgets += [_spacer(6), _text(
+                    f"<p style='font-size:14px;color:#475569;line-height:1.6;margin:0;'>{p['tagline']}</p>",
+                    color="#475569", size_px=14)]
+            widgets += [_spacer(14), _button("Pelajari Selengkapnya", align="left", bg=pc,
+                                             size_px=14, pad_v=10, pad_h=22, url=p.get("link", ""))]
+            # _inline_size is the width Elementor actually applies; without it the
+            # columns size to their content and the cards come out uneven.
+            cols.append(_column(width, widgets, {**_card_col_settings(pad_v=20, pad_h=20),
+                                                 "_inline_size": width}))
+        while len(cols) < per_row:
+            cols.append(_column(width, [_spacer(1)], {"_inline_size": width}))
+        sections.append(_section(_sec("#FFFFFF", pt=12, pr=50, pb=12, pl=50), cols))
+
+    if produk_url:
+        sections.append(_section(_sec("#FFFFFF", pt=20, pr=60, pb=64, pl=60), [
+            _column(100, [_outline_button("Lihat Semua Produk", produk_url, pc, align="center")])
+        ]))
+    return sections
+
+
 def build_home(data, banner_url="", stock_url="",
                primary_color="#1E7E34", template="prestige", contact_url="",
-               slider_shortcode=""):
+               slider_shortcode="", products=None, produk_url="", hero_url=""):
     """
     slider_shortcode: kalau diisi (mis. '[smartslider3 slider="7"]'),
     hero image bawaan diganti dengan Smart Slider 3 section di posisi paling atas.
     Kalau kosong, perilaku lama (hero image dari banner_url) tidak berubah.
+    products: [{"name", "tagline", "image_url", "link"}] → section produk di home
+    (sebelum closing CTA). produk_url: halaman /produk/ untuk tombol kedua di hero
+    dan tombol "Lihat Semua Produk".
+    hero_url: gambar kolom hero (prestige/momentum) saat slider aktif, supaya tidak
+    sama dengan slide pertama slider (banner_url). Kosong → banner_url seperti dulu.
     """
     t = _t(template)
     brand = data.get("_brand_name", "")
@@ -2645,19 +2834,30 @@ def build_home(data, banner_url="", stock_url="",
     # Kalau slider aktif, kosongkan banner_url supaya hero image bawaan
     # tidak render dua kali (avoid double hero).
     effective_banner = "" if slider_shortcode else banner_url
+    column_banner = (hero_url or banner_url) if slider_shortcode else banner_url
 
     if t == "prestige":
-        # Prestige pakai banner_url langsung (bukan effective_banner) karena
-        # banner-nya ada di kolom 50%, bukan full-width — jadi tidak double hero
-        # meski slider aktif di atas.
-        s = _prestige_home(data, banner_url, stock_url, primary_color, contact_url)
+        # Prestige: banner di kolom 50%, bukan full-width, jadi tetap tampil
+        # meski slider aktif di atas (dengan gambar lain kalau ada hero_url).
+        s = _prestige_home(data, column_banner, stock_url, primary_color, contact_url)
     elif t == "clarity":
         s = _clarity_home(data, effective_banner, stock_url, primary_color, contact_url)
     else:
-        # Momentum pakai banner_url langsung (bukan effective_banner) karena
-        # banner-nya ada di kolom 45%, bukan full-width — jadi tidak double hero
-        # meski slider aktif di atas.
-        s = _momentum_home(data, banner_url, stock_url, primary_color, contact_url)
+        # Momentum: banner di kolom 45%, sama seperti prestige.
+        s = _momentum_home(data, column_banner, stock_url, primary_color, contact_url)
+
+    cta_label = data.get("cta_button_text", "Hubungi Kami")
+    if produk_url and s:
+        _add_hero_secondary_button(s[0], "Lihat Produk", produk_url, primary_color,
+                                   on_dark=(t == "momentum"), centered=(t == "clarity"))
+    _add_cta_after_value_props(s, cta_label, contact_url, primary_color)
+    if products:
+        prod_secs = _home_products_sections(
+            products, _disp(brand) or "Brand", primary_color, produk_url,
+            intro=data.get("products_intro", ""),
+        )
+        at = len(s) - 1 if (data.get("closing_statement") and len(s) > 1) else len(s)
+        s = s[:at] + prod_secs + s[at:]
 
     # Prepend slider section di paling atas home page
     if slider_shortcode:
@@ -2667,10 +2867,10 @@ def build_home(data, banner_url="", stock_url="",
 
 
 def build_produk_index(data, banner_url="", stock_url="",
-                       primary_color="#1E7E34", template="prestige"):
+                       primary_color="#1E7E34", template="prestige", product_images=None):
     t = _t(template)
     brand = data.get("_brand_name", "")
-    s = _produk_index_sections(data, banner_url, stock_url, primary_color, t)
+    s = _produk_index_sections(data, banner_url, stock_url, primary_color, t, product_images)
     return _to_json(_append_footer(s, brand))
 
 
@@ -2719,7 +2919,7 @@ def build_product_page(product_data, banner_url="", stock_url="",
 # ─────────────────────────────────────────────────────────────────────────────
 
 def build_global_header(brand_name: str = "", primary_color: str = "#1E7E34",
-                        base_url: str = "", menu_slug: str = "") -> str:
+                        base_url: str = "", menu_slug: str = "", logo_url: str = "") -> str:
     """
     Mengembalikan Elementor JSON untuk navbar sticky global.
     Panggil sekali, deploy via WordPressClient.create_elementskit_template("header", ...).
@@ -2731,15 +2931,17 @@ def build_global_header(brand_name: str = "", primary_color: str = "#1E7E34",
       menu_slug : Slug WordPress nav menu yang dibuat oleh create_nav_menu()
                   (contoh: "zecurion-nav"). ElementsKit ekit-nav-menu widget
                   membaca menu via slug, bukan numeric ID.
+      logo_url  : URL logo brand di Media Library; kosong = nama brand sebagai teks.
     """
-    return _to_json(_header_section(brand_name, primary_color, base_url, menu_slug))
+    return _to_json(_header_section(brand_name, primary_color, base_url, menu_slug, logo_url))
 
 
-def build_global_footer(brand_name: str = "") -> str:
+def build_global_footer(brand_name: str = "", brand_slug: str = "") -> str:
     """
     Mengembalikan Elementor JSON untuk footer global 3-kolom.
     Panggil sekali, deploy via WordPressClient.create_elementskit_template("footer", ...).
     Mengubah footer = cukup update satu template ElementsKit, berlaku di seluruh halaman.
+    brand_slug: dipakai untuk email (<slug>@ilogoindonesia.com); kosong = dari brand_name.
     """
-    return _to_json(_footer_section(brand_name))
+    return _to_json(_footer_section(brand_name, brand_slug))
 

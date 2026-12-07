@@ -187,6 +187,7 @@ async def pipeline_wrapper(
     product_manual_contents: dict = None,    # ← {url: content} bypass scraper per-URL
     append_mode: bool = False,               # ← Append Mode: tambah produk ke site existing
     real_browser: bool = False,              # ← scraper pakai browser sungguhan
+    logo_bytes: bytes = b"",                 # ← logo upload operator, dipasang di header
 ):
     global is_running, process_logs, current_progress, current_brand, total_prompt_tokens, total_completion_tokens, current_task, pipeline_start_time
     
@@ -216,6 +217,7 @@ async def pipeline_wrapper(
             product_manual_contents=product_manual_contents or {},
             append_mode=append_mode,
             real_browser=real_browser,
+            logo_bytes=logo_bytes,
         )
         if not ok:
             # run_pipeline berhenti lewat `return` biasa (scraping gagal, validasi,
@@ -227,7 +229,14 @@ async def pipeline_wrapper(
             # contact/produk). Di append_mode kita tidak generate ulang halaman
             # statis, jadi preview lokal akan tidak konsisten — di-skip saja.
             if not append_mode:
-                generate_local_preview_html(brand, primary_color, template_name)
+                # Warna bisa diambil pipeline dari logo website brand (brand.json).
+                preview_color = primary_color
+                try:
+                    with open(os.path.join("output", brand.lower(), "content", "brand.json"), encoding="utf-8") as bf:
+                        preview_color = json.load(bf).get("primary_color") or primary_color
+                except Exception:
+                    pass
+                generate_local_preview_html(brand, preview_color, template_name)
             current_progress = 100
     except asyncio.CancelledError:
         process_logs.append("[X] Proses dihentikan paksa oleh operator (Aborted).")
@@ -368,7 +377,7 @@ async def index_page():
                         <div class="space-y-1">
                             <label for="llm_p1" class="text-[11px] font-medium text-slate-500">Prioritas 1 (Utama)</label>
                             <select id="llm_p1" name="llm_p1" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-ilogo-green focus:bg-white transition-all">
-                                <option value="openai" selected>OpenAI (GPT-4.1 mini)</option>
+                                <option value="openai" selected>OpenAI (GPT-6 Luna)</option>
                                 <option value="groq">Groq (GPT-OSS 20B)</option>
                             </select>
                         </div>
@@ -378,7 +387,7 @@ async def index_page():
                             <label for="llm_p2" class="text-[11px] font-medium text-slate-500">Prioritas 2 (Cadangan 1)</label>
                             <select id="llm_p2" name="llm_p2" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-ilogo-green focus:bg-white transition-all">
                                 <option value="">-- Tidak Digunakan --</option>
-                                <option value="openai">OpenAI (GPT-4.1 mini)</option>
+                                <option value="openai">OpenAI (GPT-6 Luna)</option>
                                 <option value="groq" selected>Groq (GPT-OSS 20B)</option>
                             </select>
                         </div>
@@ -388,7 +397,7 @@ async def index_page():
                             <label for="llm_p3" class="text-[11px] font-medium text-slate-500">Prioritas 3 (Cadangan 2)</label>
                             <select id="llm_p3" name="llm_p3" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-ilogo-green focus:bg-white transition-all">
                                 <option value="">-- Tidak Digunakan --</option>
-                                <option value="openai">OpenAI (GPT-4.1 mini)</option>
+                                <option value="openai">OpenAI (GPT-6 Luna)</option>
                                 <option value="groq">Groq (GPT-OSS 20B)</option>
                             </select>
                         </div>
@@ -698,7 +707,7 @@ async def index_page():
                             <span class="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Output Tokens:</span>
                             <span id="uiCompletionTokens" class="text-[11px] font-mono font-bold text-slate-800">0</span>
                         </div>
-                        <div class="flex items-center space-x-1.5 bg-slate-100 px-2.5 py-1 rounded-md border border-slate-200" title="Estimasi biaya token berdasarkan harga OpenAI gpt-4.1-mini & kurs di halaman Settings.">
+                        <div class="flex items-center space-x-1.5 bg-slate-100 px-2.5 py-1 rounded-md border border-slate-200" title="Estimasi biaya token berdasarkan harga OpenAI gpt-6-luna & kurs di halaman Settings.">
                             <i data-lucide="banknote" class="w-3 h-3 text-slate-400"></i>
                             <span class="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Est. Biaya:</span>
                             <span id="uiCost" class="text-[11px] font-mono font-bold text-slate-800">$0.00 (Rp0)</span>
@@ -1451,7 +1460,7 @@ const FIELDS = {
   ],
   "Model Defaults": [
     { key: "DEFAULT_LLM_PROVIDER", label: "LLM Provider Chain",      placeholder: "openai,groq",             secret: false },
-    { key: "OPENAI_MODEL",         label: "OpenAI Model",            placeholder: "gpt-4.1-mini",            secret: false },
+    { key: "OPENAI_MODEL",         label: "OpenAI Model",            placeholder: "gpt-6-luna",              secret: false },
     { key: "DEFAULT_MODEL",        label: "Groq Model (Fallback)",   placeholder: "openai/gpt-oss-20b",      secret: false },
   ],
   "Pipeline Limits": [
@@ -2107,12 +2116,14 @@ async def start_generation_endpoint(
                 "detail": "Append Mode wajib mengisi kredensial WordPress (URL, Username, Application Password) — sistem perlu akses ke site existing."
             })
 
-    # Ekstrak warna dari logo jika diunggah
+    # Ekstrak warna dari logo jika diunggah; logo-nya juga dipasang di header situs.
     primary_color = DEFAULT_PRIMARY_COLOR
+    logo_bytes = b""
     if logo_file and logo_file.filename:
         suffix = os.path.splitext(logo_file.filename)[1] or ".png"
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
             content = await logo_file.read()
+            logo_bytes = content
             tmp.write(content)
             tmp_path = tmp.name
         try:
@@ -2195,6 +2206,7 @@ async def start_generation_endpoint(
         product_manual_contents_map,
         append_mode,
         real_browser,
+        logo_bytes,
     )
 
     return {"status": "started"}
