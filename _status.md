@@ -45,14 +45,15 @@ The baseline screenshots have their header/footer activated by the loop itself, 
 for the operator's manual wp-admin step, so the pages can be compared.
 
 Totals over all pages of each pilot site (baseline = `main` before this work; final = all
-changes on `gpt-6-luna`):
+changes on `gpt-6-luna`, run c7; Splunk final is from run c6, before the stock-photo
+keyword fix, which only touches slots without a brand image):
 
 | Pilot | Run time | Tokens in / out | LLM cost | Header logo | Empty icons | Lowercase brand | Repeated sentences | Repeated images |
 |---|---|---|---|---|---|---|---|---|
 | Aryaka baseline | 259 s | 11,814 / 3,902 | US$0.0110 | no | 3 | 8 | 2 | 1 |
-| Aryaka final | 217 s | 12,671 / 3,946 | US$0.0032 | yes | 0 | 0 | 0 | 0 |
+| Aryaka final | 226 s | 12,702 / 4,186 | US$0.0034 | yes | 0 | 0 | 0 | 0 |
 | Redis baseline | 198 s | 8,764 / 3,581 | US$0.0092 | no | 0 | 1 | 2 | 0 |
-| Redis final | 219 s | 9,307 / 3,898 | US$0.0029 | yes | 0 | 0 | 0 | 3 |
+| Redis final | 250 s | 9,076 / 3,912 | US$0.0029 | yes | 0 | 0 | 0 | 0 |
 | Splunk baseline | 214 s | 12,895 / 3,744 | US$0.0111 | no | 13 | 3 | 4 | 1 |
 | Splunk final | 243 s | 12,674 / 4,130 | US$0.0033 | yes | 0 | 0 | 0 | 0 |
 
@@ -103,18 +104,16 @@ medium US$0.011, high US$0.042.
 ## Handoff 2026-12-07
 
 - **Done:** everything in "What changed", on branch `website-pilot-improvements` (not merged
-  into `main`, so the operator's `git pull` does not get it yet). The final table above is
-  from run c6; a last full run (c7) was started for one more fix: stock-photo keywords with
-  the brand name found nothing on Unsplash, so all empty slots got the same default image
-  (Redis: 9 slots). The fix (keyword cleanup + retry with a generic keyword) is in the code;
-  its real-run check is c7.
+  into `main`, so the operator's `git pull` does not get it yet). The last fix (stock-photo keywords with the
+  brand name found nothing on Unsplash, so every empty slot got the same default image;
+  Redis: 9 slots) is checked in run c7: Redis repeated images 0.
 - **Where things are:** the harness is in `tools/pilot/`. Its data (local WordPress,
   snapshot, run reports, before/after screenshots) exists only on the office laptop; another
   laptop needs the one-time setup in `tools/pilot/README.md`, then a baseline run
   (`--code` on commit 870ddd6) and a final run to compare.
 - **Next:**
-  1. Office laptop: read the c7 result (Redis: repeated images should be 0), update the
-     final table, rebuild the before/after screenshots from c7. Another laptop: set up the
+  1. Office laptop: read the Splunk c7 result if it finished, update its table row, rebuild
+     the before/after screenshots (`before_after.py c0e-baseline c7-final`). Another laptop: set up the
      pilot (`tools/pilot/README.md`), run the baseline and a final run, then the same.
   2. From 2026-12-08: compare a pilot site with one of the newest live, hand-edited sites
      (see "Next step" above).
