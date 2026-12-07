@@ -98,11 +98,14 @@ _ASSETS_JS = r"""
 """
 
 # Clears the backgrounds around the marked logo so its screenshot is transparent.
+# Transitions go first: confluent.io's header fades its background over 0.3 s, so the
+# screenshot caught it at 77% black and the logo became a dark box on our white header.
 _CLEAR_LOGO_BG_JS = r"""
 () => {
   const el = document.querySelector('[data-iaawg-logo="1"]');
   if (!el) return false;
   for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+    n.style.setProperty('transition', 'none', 'important');
     n.style.setProperty('background', 'transparent', 'important');
     n.style.setProperty('box-shadow', 'none', 'important');
   }
@@ -347,6 +350,14 @@ def logo_is_light(png: bytes) -> bool:
     if len(lum) < 30:
         return True
     return sum(lum) / len(lum) > 215
+
+
+def logo_height(png: bytes) -> int:
+    """Natural height of the logo in px (0 when unreadable), so it is never shown upscaled."""
+    try:
+        return Image.open(io.BytesIO(png)).height
+    except Exception:
+        return 0
 
 
 def logo_has_content(png: bytes) -> bool:

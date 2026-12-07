@@ -488,10 +488,12 @@ class WordPressClient:
 
         url = f"{self.base_url}/wp-json/wp/v2/menu-items"
 
+        # Produk before Solusi: the order every hand-edited live site uses (10 of 10
+        # newest sites checked 2026-12-07).
         top_level = [
             {"title": "Beranda", "href": page_links.get("home",    ""), "order": 1},
-            {"title": "Solusi",  "href": page_links.get("solusi",  ""), "order": 2},
-            {"title": "Produk",  "href": page_links.get("produk",  ""), "order": 3},
+            {"title": "Produk",  "href": page_links.get("produk",  ""), "order": 2},
+            {"title": "Solusi",  "href": page_links.get("solusi",  ""), "order": 3},
         ]
         # Item "Blog" hanya ditambahkan bila halaman Blog berhasil dideploy
         # (page_links["blog"] terisi) — mencegah link menu yang mati.
@@ -715,25 +717,16 @@ class WordPressClient:
     # Contact Form 7
     # ─────────────────────────────────────────────────────────────────────────
 
-    @staticmethod
-    def _cf7_fallback(form_id: str, title: str) -> str:
-        """The form CF7 already had (its default 'Contact form 1') when ours could not be made."""
-        if form_id:
-            print(f"[WordPress] Memakai form CF7 yang sudah ada: '{title}' (ID: {form_id}) — "
-                  "label bawaan CF7, ganti di CF7 Admin kalau perlu.")
-        return form_id
-
     async def create_cf7_form(self, brand_name: str) -> str:
         """
         Mengembalikan ID Contact Form 7 untuk digunakan di shortcode halaman kontak.
         Strategi 3 langkah agar handal di semua versi CF7:
 
-          1. GET  — Ambil daftar form yang ada; form berjudul 'Hubungi Kami'
-                    langsung dipakai.
-          2. POST — Kalau belum ada, buat form 'Hubungi Kami' (label Indonesia,
-                    email ke <brand>@ilogoindonesia.com). Form bawaan CF7
-                    ('Contact form 1', label Inggris, email ke admin WP) hanya
-                    dipakai kalau POST gagal.
+          1. GET  — Ambil daftar form yang ada. Prioritas: form berjudul
+                    'Hubungi Kami'. Jika tidak ada, gunakan form pertama yang
+                    ditemukan (CF7 selalu menginstall 'Formulir kontak 1' secara
+                    default — form ini langsung bisa digunakan).
+          2. POST — Buat form baru hanya jika daftar benar-benar kosong.
           3. GET  — Jika POST berhasil tapi ID-nya null (quirk beberapa versi CF7),
                     lakukan GET ulang untuk mengambil ID form yang baru dibuat.
 
@@ -811,20 +804,19 @@ class WordPressClient:
 
         async with httpx.AsyncClient(timeout=20.0) as client:
 
-            # ── Step 1: GET — pakai form 'Hubungi Kami' kalau sudah ada ──────
-            fallback_id, fallback_title = "", ""
+            # ── Step 1: GET — gunakan form yang sudah ada ────────────────────
             try:
                 r = await client.get(base_url, headers=self.headers)
                 if r.status_code == 200:
                     fid, found_title = _extract_id_from_list(r.json())
-                    if fid and found_title == TARGET_TITLE:
+                    if fid:
                         print(f"[WordPress] CF7 form ditemukan — '{found_title}' (ID: {fid})")
                         return fid
-                    fallback_id, fallback_title = fid, found_title
+                    # Jika fid kosong, daftar kosong → lanjut ke POST
             except Exception as e:
                 print(f"[WordPress Warning] Gagal GET daftar CF7 form: {e}")
 
-            # ── Step 2: POST — buat form 'Hubungi Kami' ──────────────────────
+            # ── Step 2: POST — buat form baru (hanya jika daftar kosong) ─────
             try:
                 r = await client.post(base_url, json=payload, headers=self.headers)
                 if r.status_code in [200, 201]:
@@ -849,20 +841,20 @@ class WordPressClient:
                         "    Solusi: Buka CF7 Admin → Tambah Baru → beri judul 'Hubungi Kami'\n"
                         "    → Simpan. Pipeline berikutnya akan otomatis menemukan form ini."
                     )
-                    return self._cf7_fallback(fallback_id, fallback_title)
+                    return ""
                 else:
                     print(
                         f"[WordPress Warning] Gagal membuat CF7 form: "
                         f"{r.status_code} - {r.text[:300]}\n"
                         "    Solusi: Buka CF7 Admin → Tambah Baru → beri judul 'Hubungi Kami'."
                     )
-                    return self._cf7_fallback(fallback_id, fallback_title)
+                    return ""
             except Exception as e:
                 print(
                     f"[WordPress Warning] Kendala jaringan saat membuat CF7 form: {e}\n"
                     "    Solusi: Buka CF7 Admin → Tambah Baru → beri judul 'Hubungi Kami'."
                 )
-                return self._cf7_fallback(fallback_id, fallback_title)
+                return ""
 
     # ─────────────────────────────────────────────────────────────────────────
     # Media (unchanged from original)

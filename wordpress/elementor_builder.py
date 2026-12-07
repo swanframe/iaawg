@@ -374,8 +374,14 @@ def _uc_html(use_cases, size=13):
 # Header — global sticky navbar (deployed once via ElementsKit template)
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _logo_px(target: int, natural: int) -> int:
+    """Logo display height: the target, but never above the file's own height (no upscaling)."""
+    return min(target, natural) if natural > 0 else target
+
+
 def _header_section(brand_name: str = "", primary_color: str = "#1E7E34",
-                    base_url: str = "", menu_slug: str = "", logo_url: str = ""):
+                    base_url: str = "", menu_slug: str = "", logo_url: str = "",
+                    logo_height: int = 0):
     """
     Sticky top navigation bar.
     Kolom kiri  : logo brand (kalau ada logo_url) atau nama brand sebagai teks,
@@ -396,7 +402,7 @@ def _header_section(brand_name: str = "", primary_color: str = "#1E7E34",
             "align": "left",
             "link_to": "custom",
             "link": {"url": bu + "/", "is_external": False, "nofollow": False},
-            "height": {"unit": "px", "size": 44},
+            "height": {"unit": "px", "size": _logo_px(44, logo_height)},
             "object-fit": "contain",
         })
     else:
@@ -428,7 +434,8 @@ def _header_section(brand_name: str = "", primary_color: str = "#1E7E34",
 
             # ── Top-level link typography ──────────────────────────────────────
             "elementskit_content_typography_typography":   "custom",
-            "elementskit_content_typography_font_size":    {"unit": "px", "size": 14, "sizes": []},
+            # 18px: the hand-edited live sites use 18-20px (5 of 5 checked 2026-12-07).
+            "elementskit_content_typography_font_size":    {"unit": "px", "size": 18, "sizes": []},
             "elementskit_content_typography_font_weight":  "600",
             "elementskit_content_typography_text_transform": "none",
 
@@ -502,9 +509,24 @@ def _header_section(brand_name: str = "", primary_color: str = "#1E7E34",
 # Footer — rebuilt as a proper 3-column Elementor section (not HTML injection)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _footer_section(brand_name="", brand_slug=""):
+# Footer colors. With a logo the footer is light, as on the hand-edited live sites: the
+# logo is made for the white header, so a dark logo (Aryaka, Splunk) stays visible.
+_FOOTER_DARK = {
+    "bg": "#0F172A", "label": "#94A3B8", "text": "#E2E8F0", "desc": "#CBD5E1",
+    "strong": "#F1F5F9", "heading": "#F8FAFC",
+    "icon_bg": "#1E293B", "icon_border": "#334155", "icon_stroke": "#94A3B8",
+}
+_FOOTER_LIGHT = {
+    "bg": "#FFFFFF", "label": "#64748B", "text": "#334155", "desc": "#475569",
+    "strong": "#0F172A", "heading": "#0F172A",
+    "icon_bg": "#F1F5F9", "icon_border": "#E2E8F0", "icon_stroke": "#475569",
+}
+
+
+def _footer_section(brand_name="", brand_slug="", logo_url="", logo_height=0):
     name  = _disp(brand_name) if brand_name else "Brand"
     email = _email_local(brand_slug or brand_name)
+    pal   = _FOOTER_LIGHT if logo_url else _FOOTER_DARK
 
     def _footer_col(widgets, right_pad="20", left_pad="0"):
         return _column(33, widgets, extra_settings={
@@ -517,7 +539,7 @@ def _footer_section(brand_name="", brand_slug=""):
             "title": text,
             "header_size": "h6",
             "align": "left",
-            "title_color": "#94A3B8",
+            "title_color": pal["label"],
             "typography_font_size": {"unit": "px", "size": 10},
             "typography_font_weight": "700",
             "typography_text_transform": "uppercase",
@@ -527,7 +549,7 @@ def _footer_section(brand_name="", brand_slug=""):
     def _footer_text(html):
         return _widget("text-editor", {
             "editor": html,
-            "text_color": "#E2E8F0",
+            "text_color": pal["text"],
             "typography_font_size": {"unit": "px", "size": 13},
         })
 
@@ -537,29 +559,42 @@ def _footer_section(brand_name="", brand_slug=""):
         return (
             f"<div style='display:flex;align-items:{valign};gap:10px;margin-bottom:10px;'>"
             f"<span style='display:inline-flex;align-items:center;justify-content:center;"
-            f"width:28px;height:28px;border-radius:6px;background:#1E293B;"
-            f"border:1px solid #334155;flex-shrink:0;{margin_top}'>"
+            f"width:28px;height:28px;border-radius:6px;background:{pal['icon_bg']};"
+            f"border:1px solid {pal['icon_border']};flex-shrink:0;{margin_top}'>"
             + (
                 f"<svg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' "
-                + ("fill='none' stroke='#94A3B8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'" if stroke else "fill='#94A3B8'")
+                + (f"fill='none' stroke='{pal['icon_stroke']}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'" if stroke else f"fill='{pal['icon_stroke']}'")
                 + f">{svg_path}</svg>"
             )
             + f"</span>"
-            f"<span style='font-size:13px;color:#E2E8F0;line-height:1.6;'>{text}</span>"
+            f"<span style='font-size:13px;color:{pal['text']};line-height:1.6;'>{text}</span>"
             f"</div>"
         )
 
-    col1 = _footer_col([
-        _widget("heading", {
+    if logo_url:
+        # The brand logo in place of the "<Brand> Indonesia" title, as the operator does
+        # by hand on every live site.
+        brand_widget = _widget("image", {
+            "image": {"url": logo_url, "id": "", "alt": f"{name} Indonesia"},
+            "image_size": "full",
+            "align": "left",
+            "height": {"unit": "px", "size": _logo_px(56, logo_height)},
+            "object-fit": "contain",
+        })
+    else:
+        brand_widget = _widget("heading", {
             "title": f"{name} Indonesia",
             "header_size": "h5",
             "align": "left",
-            "title_color": "#F8FAFC",
+            "title_color": pal["heading"],
             "typography_font_size": {"unit": "px", "size": 15},
             "typography_font_weight": "700",
-        }),
+        })
+
+    col1 = _footer_col([
+        brand_widget,
         _footer_text(
-            f"<p style='font-size:13px;color:#CBD5E1;line-height:1.75;margin:8px 0 0;'>"
+            f"<p style='font-size:13px;color:{pal['desc']};line-height:1.75;margin:8px 0 0;'>"
             f"{name} Indonesia adalah bagian dari PT. iLogo Infralogy Indonesia, yang bertindak sebagai "
             f"partner resmi {name}. "
             f"Kami berperan sebagai distributor sekaligus penyedia layanan berbagai produk "
@@ -573,7 +608,7 @@ def _footer_section(brand_name="", brand_slug=""):
     col2 = _footer_col([
         _footer_label("Sales &amp; Marketing"),
         _footer_text(
-            f"<p style='font-size:13px;color:#F1F5F9;font-weight:600;margin:8px 0 12px;'>"
+            f"<p style='font-size:13px;color:{pal['strong']};font-weight:600;margin:8px 0 12px;'>"
             f"PT iLogo Indonesia</p>"
             + _contact_row(pin_svg,  "Jl. Kebon Jeruk Raya<br>Villa Kebon Jeruk Office F1", align_start=True)
             + _contact_row(mail_svg, f"{email}@ilogoindonesia.com")
@@ -598,11 +633,18 @@ def _footer_section(brand_name="", brand_slug=""):
         f" All Rights Reserved</p>"
     )
 
+    main_settings = _sec(pal["bg"], pt=48, pr=50, pb=48, pl=50)
+    if logo_url:
+        # A thin line separates the white footer from a white page end.
+        main_settings.update({
+            "border_border": "solid",
+            "border_width": {"unit": "px", "top": "1", "right": "0",
+                             "bottom": "0", "left": "0", "isLinked": False},
+            "border_color": "#E2E8F0",
+        })
+
     return [
-        _section(
-            _sec("#0F172A", pt=48, pr=50, pb=48, pl=50),
-            [col1, col2, col3]
-        ),
+        _section(main_settings, [col1, col2, col3]),
         _section(
             _sec("#020617", pt=16, pr=50, pb=16, pl=50),
             [_column(100, [_footer_text(copyright_html)])]
@@ -2919,7 +2961,8 @@ def build_product_page(product_data, banner_url="", stock_url="",
 # ─────────────────────────────────────────────────────────────────────────────
 
 def build_global_header(brand_name: str = "", primary_color: str = "#1E7E34",
-                        base_url: str = "", menu_slug: str = "", logo_url: str = "") -> str:
+                        base_url: str = "", menu_slug: str = "", logo_url: str = "",
+                        logo_height: int = 0) -> str:
     """
     Mengembalikan Elementor JSON untuk navbar sticky global.
     Panggil sekali, deploy via WordPressClient.create_elementskit_template("header", ...).
@@ -2933,15 +2976,19 @@ def build_global_header(brand_name: str = "", primary_color: str = "#1E7E34",
                   membaca menu via slug, bukan numeric ID.
       logo_url  : URL logo brand di Media Library; kosong = nama brand sebagai teks.
     """
-    return _to_json(_header_section(brand_name, primary_color, base_url, menu_slug, logo_url))
+    return _to_json(_header_section(brand_name, primary_color, base_url, menu_slug, logo_url,
+                                    logo_height))
 
 
-def build_global_footer(brand_name: str = "", brand_slug: str = "") -> str:
+def build_global_footer(brand_name: str = "", brand_slug: str = "", logo_url: str = "",
+                        logo_height: int = 0) -> str:
     """
     Mengembalikan Elementor JSON untuk footer global 3-kolom.
     Panggil sekali, deploy via WordPressClient.create_elementskit_template("footer", ...).
     Mengubah footer = cukup update satu template ElementsKit, berlaku di seluruh halaman.
     brand_slug: dipakai untuk email (<slug>@ilogoindonesia.com); kosong = dari brand_name.
+    logo_url  : URL logo brand di Media Library; ada = logo di footer dan footer terang,
+                kosong = nama brand sebagai teks di footer gelap.
     """
-    return _to_json(_footer_section(brand_name, brand_slug))
+    return _to_json(_footer_section(brand_name, brand_slug, logo_url, logo_height))
 

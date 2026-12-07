@@ -18,6 +18,7 @@ from visual.preview_templates import select_template as _select_template
 from visual.brand_assets import (
     drop_site_wide_images,
     dedupe_images, logo_has_content, logo_is_light, brand_color_from_logo, to_logo_png,
+    logo_height,
     display_brand_name,
 )
 
@@ -718,20 +719,33 @@ async def run_pipeline(
         # situs) bukan gambar produk: dibuang supaya tidak jadi banner semua produk.
         prod_brand_imgs = drop_site_wide_images([dedupe_images(imgs) for imgs in product_images])
         # Gambar pertama tiap produk = banner halaman produk itu; dipakai di halaman
-        # lain hanya kalau gambar lain habis, supaya tidak tampil dobel.
-        pool = dedupe_images(home_brand_imgs
-                             + [im for imgs in prod_brand_imgs for im in imgs[1:]]
-                             + [imgs[0] for imgs in prod_brand_imgs if imgs])
-        if pool:
-            print(f"\n[✓] {len(pool)} gambar diambil dari website brand (homepage + halaman produk).")
+        # lain hanya kalau gambar lain habis, supaya tidak tampil dobel. Gambar homepage
+        # yang sama dengan banner produk dihitung sebagai banner produk itu.
+        firsts = dedupe_images([imgs[0] for imgs in prod_brand_imgs if imgs])
+        others = dedupe_images(firsts + home_brand_imgs
+                               + [im for imgs in prod_brand_imgs for im in imgs[1:]])[len(firsts):]
+        if firsts or others:
+            print(f"\n[✓] {len(firsts) + len(others)} gambar diambil dari website brand (homepage + halaman produk).")
 
         # Slot urut dari yang paling terlihat: banner home/solusi/produk = 3 slide
         # slider; home_hero = kolom gambar hero home di bawah slider (kalau tidak
         # ada, banner home seperti dulu); stock home = gambar section "Tentang".
-        # Slot di luar jumlah gambar memakai cara lama (stock photo / banner AI).
+        # Slot di luar jumlah gambar memakai cara lama (stock photo Unsplash).
         slot_order = ["home_banner", "home_stock", "home_hero", "solusi_banner", "produk_banner",
                       "solusi_stock", "produk_stock", "contact_banner", "contact_stock"]
-        slot_img = {s: (pool[i] if i < len(pool) else b"") for i, s in enumerate(slot_order)}
+        # Banner produk sudah tampil di kartu produk Home, jadi tidak boleh mengisi slide
+        # slider atau gambar "Tentang" (Confluent 2026-12-07: slide 2 = kartu Confluent
+        # Platform). home_hero tetap boleh: tanpa gambar, kolom hero mengulang slide 1
+        # tepat di bawah slider.
+        no_product_banner = {"home_banner", "home_stock", "solusi_banner", "produk_banner"}
+        slot_img = {}
+        for s in slot_order:
+            if others:
+                slot_img[s] = others.pop(0)
+            elif firsts and s not in no_product_banner:
+                slot_img[s] = firsts.pop(0)
+            else:
+                slot_img[s] = b""
 
         def _save_visual(file_name: str, content: bytes, label: str):
             path = os.path.join(visual_dir, file_name)
@@ -786,7 +800,9 @@ async def run_pipeline(
                 stock_urls = await stock_fetcher.fetch_stock_urls(keyword, missing)
                 if stock_urls == [stock_fetcher.DEFAULT_URL] and keyword != fallback_kw:
                     stock_urls = await stock_fetcher.fetch_stock_urls(fallback_kw, missing)
-                async with httpx.AsyncClient() as client:
+                # 30 s: with httpx's default 5 s, a full-size Unsplash photo sometimes
+                # failed with an empty error (Confluent 2026-12-07, Produk banner).
+                async with httpx.AsyncClient(timeout=30.0) as client:
                     try:
                         photos = []
                         for url in stock_urls:
@@ -800,7 +816,7 @@ async def run_pipeline(
                                 _save_visual(f"{file_prefix}_banner.jpg", photos[-1],
                                              "Banner (stock photo)")
                     except Exception as e:
-                        print(f"    [!] Gagal memproses stock photo: {e}")
+                        print(f"    [!] Gagal memproses stock photo: {e!r}")
 
         # A. Halaman statis (home, solusi, contact)
         # Dilewati saat append_mode — banner & stock photo untuk halaman
@@ -1326,9 +1342,14 @@ async def run_pipeline(
     else:
         print("\n[*] Mendeploy Global Header & Footer via ElementsKit...")
         logo_url = ""
+        logo_h   = 0
         if brand_meta.get("logo_file") and os.path.exists(logo_path):
             logo_url = await wp_client.upload_media(f"{brand}_logo.png", _read_image(logo_path),
                                                     mime_type="image/png")
+            logo_h = logo_height(_read_image(logo_path))
+            if logo_url and 0 < logo_h < 44:
+                print(f"[!] Logo brand hanya {logo_h}px tingginya — ditampilkan seukuran aslinya "
+                      "agar tidak pecah. Upload logo yang lebih besar di form untuk hasil tajam.")
         await wp_client.create_elementskit_template(
             hf_type="header",
             title=f"{brand_display} – Global Header",
@@ -1338,12 +1359,14 @@ async def run_pipeline(
                 base_url=wp_client.base_url,
                 menu_slug=nav_menu_slug,
                 logo_url=logo_url,
+                logo_height=logo_h,
             ),
         )
         await wp_client.create_elementskit_template(
             hf_type="footer",
             title=f"{brand_display} – Global Footer",
-            elementor_json=build_global_footer(brand_name=brand_display, brand_slug=brand),
+            elementor_json=build_global_footer(brand_name=brand_display, brand_slug=brand,
+                                             logo_url=logo_url, logo_height=logo_h),
         )
         print("[✓] Global Header & Footer berhasil dideploy.\n")
 

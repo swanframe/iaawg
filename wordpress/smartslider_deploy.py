@@ -29,6 +29,50 @@ import httpx
 # HARUS sinkron dengan file di dalam ZIP template. Verified via unzip.
 TEMPLATE_IMAGE_SLOTS = ("slide-1.jpg", "slide-2.jpg", "slide-3.jpg")
 
+# iLogo's own promo banner. Every live site has it in its media library (inherited from the
+# base site the subdomains are cloned from) and the operator adds it to the home slider by
+# hand (10 of 10 newest sites, 2026-12-07). When the file is there, it becomes the last
+# slide; when it is not (a fresh WordPress), the slider keeps the brand images.
+PROMO_SLIDE_FILE = "Security-Audit_ilogo"
+
+
+async def fetch_promo_slide(wp_client) -> bytes:
+    """Bytes of the iLogo promo image from the site's media library, or b"" if absent."""
+    url = f"{wp_client.base_url}/wp-json/wp/v2/media"
+    try:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+            r = await client.get(url, headers=wp_client.headers,
+                                 params={"search": PROMO_SLIDE_FILE, "media_type": "image",
+                                         "per_page": 10, "_fields": "id,source_url"})
+            if r.status_code != 200:
+                return b""
+            for item in r.json():
+                src = item.get("source_url", "")
+                if os.path.basename(src).startswith(PROMO_SLIDE_FILE):
+                    img = await client.get(src)
+                    if img.status_code == 200 and img.content:
+                        print(f"    [✓] Promo iLogo ditemukan di Media Library: {os.path.basename(src)}")
+                        return img.content
+    except Exception as e:
+        print(f"    [!] Gagal mencari promo iLogo di Media Library: {e}")
+    return b""
+
+
+# Slide backgrounds: the template uses "fill", which crops every image to the slider's
+# 1366x600 frame (iLogo's 1920x720 promo lost the end of its text lines; Aryaka's banner
+# lost its wordmark). Every hand-edited live site uses "blurfit": the whole image, with a
+# blurred copy filling the sides. The slider params are a plain PHP-serialized array, so
+# only the value's own length prefix changes.
+_BG_MODE_FILL    = b's:14:"backgroundMode";s:4:"fill";'
+_BG_MODE_BLURFIT = b's:14:"backgroundMode";s:7:"blurfit";'
+
+
+def _blurfit_backgrounds(data: bytes) -> bytes:
+    if data.count(_BG_MODE_FILL) != 1:
+        print("    [!] Template slider: backgroundMode 'fill' tidak ditemukan — mode dibiarkan.")
+        return data
+    return data.replace(_BG_MODE_FILL, _BG_MODE_BLURFIT)
+
 
 def build_customized_ss3(template_path: str, replacement_images: dict) -> bytes:
     """
@@ -54,6 +98,10 @@ def build_customized_ss3(template_path: str, replacement_images: dict) -> bytes:
         with zipfile.ZipFile(output_buffer, "w", zipfile.ZIP_DEFLATED) as zout:
             for item in zin.infolist():
                 original_bytes = zin.read(item.filename)
+
+                if item.filename == "data":
+                    zout.writestr(item, _blurfit_backgrounds(original_bytes))
+                    continue
 
                 # Cek apakah entry ini salah satu slot gambar yang mau diganti.
                 # Cocokkan basename supaya aman terhadap path prefix (images/).
@@ -144,7 +192,8 @@ async def orchestrate_slider_deploy(
     Mapping slot → aset iAAWG (lihat percakapan desain):
       slide-1.jpg → banner AI home
       slide-2.jpg → banner AI solusi
-      slide-3.jpg → banner AI produk
+      slide-3.jpg → banner AI produk, or the iLogo promo (PROMO_SLIDE_FILE) when the
+                    site's media library has it
 
     Slot yang tidak punya file lokal fallback ke gambar dummy template
     (aman — slider tetap render, tidak blank).
@@ -170,6 +219,11 @@ async def orchestrate_slider_deploy(
             print(f"    [✓] Slot {slot} ← {os.path.basename(source_path)}")
         else:
             print(f"    [!] Slot {slot} tidak ada aset — pakai dummy template")
+
+    promo = await fetch_promo_slide(wp_client)
+    if promo:
+        replacements[TEMPLATE_IMAGE_SLOTS[-1]] = promo
+        print(f"    [✓] Slot {TEMPLATE_IMAGE_SLOTS[-1]} ← promo iLogo ({PROMO_SLIDE_FILE})")
 
     # ── 2. Build .ss3 baru dengan gambar brand ───────────────────────────────
     try:
