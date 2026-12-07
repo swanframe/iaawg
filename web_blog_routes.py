@@ -580,7 +580,7 @@ _FORM_HTML = """<!DOCTYPE html>
                             <span class="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Output Tokens:</span>
                             <span id="uiCompletionTokens" class="text-[11px] font-mono font-bold text-slate-800">0</span>
                         </div>
-                        <div class="flex items-center space-x-1.5 bg-slate-100 px-2.5 py-1 rounded-md border border-slate-200" title="Estimasi biaya token berdasarkan harga OpenAI gpt-4.1-mini & kurs di halaman Settings.">
+                        <div class="flex items-center space-x-1.5 bg-slate-100 px-2.5 py-1 rounded-md border border-slate-200" title="Estimasi biaya token berdasarkan harga OpenAI gpt-6-luna & kurs di halaman Settings.">
                             <i data-lucide="banknote" class="w-3 h-3 text-slate-400"></i>
                             <span class="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Est. Biaya:</span>
                             <span id="uiCost" class="text-[11px] font-mono font-bold text-slate-800">$0.00 (Rp0)</span>

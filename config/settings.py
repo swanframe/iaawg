@@ -21,7 +21,7 @@ class Settings(BaseSettings):
 
     # --- LLM defaults ---
     DEFAULT_LLM_PROVIDER: str = "openai,groq"
-    OPENAI_MODEL: str = "gpt-4.1-mini"
+    OPENAI_MODEL: str = "gpt-6-luna"
     DEFAULT_MODEL: str = "openai/gpt-oss-20b"   # Groq model (fallback)
 
     # --- WordPress (developer fallback; UI form overrides these per-run) ---
@@ -95,16 +95,26 @@ def get_max_products() -> int:
     return value
 
 
+# ── OpenAI models that are shut down or have a shutdown date ───────────────
+# A model still saved in Settings (DB) is replaced at run time, so an old saved value
+# never breaks the pipeline. gpt-4.1-mini shuts down 2027-01-14 (OpenAI deprecations
+# page, checked 2026-12-07).
+RETIRED_OPENAI_MODELS = {
+    "gpt-4.1-mini": "gpt-6-luna",
+}
+
+
 # ── Token cost estimate helper ─────────────────────────────────────────────
-# Estimasi harga per token untuk model OpenAI utama (gpt-4.1-mini).
-# Token usage tidak dipisah per-provider, jadi estimasi ini mengasumsikan
-# seluruh token dihitung dengan harga OpenAI (Groq hanya fallback jarang terpakai).
-PRICE_PER_PROMPT_TOKEN_USD = 0.40 / 1_000_000
-PRICE_PER_COMPLETION_TOKEN_USD = 1.60 / 1_000_000
+# Estimasi harga per token untuk model OpenAI utama (gpt-6-luna: US$0.10 input,
+# US$0.50 output per 1M token, developers.openai.com/api/docs/pricing, dicek
+# 2026-12-07). Token usage tidak dipisah per-provider, jadi estimasi ini
+# mengasumsikan seluruh token dihitung dengan harga OpenAI (Groq hanya fallback).
+PRICE_PER_PROMPT_TOKEN_USD = 0.10 / 1_000_000
+PRICE_PER_COMPLETION_TOKEN_USD = 0.50 / 1_000_000
 
 
 def calc_token_cost(prompt_tokens: int, completion_tokens: int) -> dict:
-    """Estimasi biaya token (USD & IDR) berdasarkan harga gpt-4.1-mini dan kurs USD_IDR_RATE."""
+    """Estimasi biaya token (USD & IDR) berdasarkan harga gpt-6-luna dan kurs USD_IDR_RATE."""
     cost_usd = (
         prompt_tokens * PRICE_PER_PROMPT_TOKEN_USD
         + completion_tokens * PRICE_PER_COMPLETION_TOKEN_USD
@@ -120,11 +130,15 @@ def calc_token_cost(prompt_tokens: int, completion_tokens: int) -> dict:
 
 
 # ── AI image generation cost estimate helper ───────────────────────────────
-# Harga resmi OpenAI gpt-image-1 per gambar, ukuran landscape (1536x1024).
+# Biaya 1 gambar gpt-image-2.5-flare, landscape 1536x1024. OpenAI tidak memberi harga
+# per gambar untuk model ini, hanya per token (teks input US$5, gambar output US$30
+# per 1M token), jadi diukur dari 1 panggilan per kualitas (2026-12-07): output 158 /
+# 343 / 1372 token = US$0.0049 / 0.0105 / 0.0413, lalu dibulatkan ke atas untuk
+# prompt operator yang lebih panjang.
 IMAGE_PRICE_USD = {
-    "low": 0.016,
-    "medium": 0.063,
-    "high": 0.25,
+    "low": 0.005,
+    "medium": 0.011,
+    "high": 0.042,
 }
 
 

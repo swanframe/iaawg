@@ -1,13 +1,15 @@
 from abc import ABC, abstractmethod
 from openai import OpenAI
 from groq import Groq
-from config.settings import settings, get_setting
+from config.settings import settings, get_setting, RETIRED_OPENAI_MODELS
 
 # Default SDK OpenAI = 600 dtk/percobaan × 3 percobaan — satu request yang
 # menggantung bisa menahan pipeline ~30 menit sebelum failover ke Groq.
-# 120 dtk cukup untuk respons max_tokens=5500 di gpt-4.1-mini.
+# 120 dtk cukup untuk respons max_tokens=5500.
 LLM_TIMEOUT_SECONDS = 120
 LLM_MAX_RETRIES = 1
+
+_retired_model_notice_shown = False
 
 class BaseLLMProvider(ABC):
     client = None
@@ -20,12 +22,15 @@ class BaseLLMProvider(ABC):
 
 class ChatCompletionsProviderMixin:
     """Shared generate_content for providers using an OpenAI-compatible chat.completions client."""
+    def _completion_args(self, max_tokens: int) -> dict:
+        return {"temperature": 0.3, "max_tokens": max_tokens}
+
     def generate_content(self, prompt: str, system_instruction: str, max_tokens: int = 5500) -> tuple[str, int, int]:
         try:
             completion = self.client.chat.completions.create(
                 model=self.model,
                 messages=[{"role": "system", "content": system_instruction}, {"role": "user", "content": prompt}],
-                temperature=0.3, max_tokens=max_tokens
+                **self._completion_args(max_tokens),
             )
             return completion.choices[0].message.content, completion.usage.prompt_tokens, completion.usage.completion_tokens
         except Exception as e:
@@ -41,6 +46,22 @@ class OpenAIProvider(ChatCompletionsProviderMixin, BaseLLMProvider):
             raise ValueError("OPENAI_API_KEY tidak ditemukan (tidak ada di DB maupun .env)")
         self.client = OpenAI(api_key=api_key, timeout=LLM_TIMEOUT_SECONDS, max_retries=LLM_MAX_RETRIES)
         self.model = get_setting("OPENAI_MODEL") or settings.OPENAI_MODEL
+        if self.model in RETIRED_OPENAI_MODELS:
+            global _retired_model_notice_shown
+            replacement = RETIRED_OPENAI_MODELS[self.model]
+            if not _retired_model_notice_shown:
+                print(f"[LLM Core] Model '{self.model}' di Settings sudah/akan dihentikan OpenAI — "
+                      f"memakai '{replacement}'. Ganti OpenAI Model di halaman Settings supaya pesan ini hilang.")
+                _retired_model_notice_shown = True
+            self.model = replacement
+
+    def _completion_args(self, max_tokens: int) -> dict:
+        if self.model.startswith(("gpt-4", "gpt-3.5")):
+            return super()._completion_args(max_tokens)
+        # Model OpenAI yang lebih baru menolak max_tokens, dan temperature tidak
+        # dijamin didukung. reasoning_effort "none": tanpa "thinking", yang bisa
+        # menghabiskan batas token dan meninggalkan jawaban kosong.
+        return {"max_completion_tokens": max_tokens, "reasoning_effort": "none"}
 
 class GroqProvider(ChatCompletionsProviderMixin, BaseLLMProvider):
     label = "Groq"

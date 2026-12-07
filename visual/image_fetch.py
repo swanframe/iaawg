@@ -4,48 +4,64 @@ from openai import OpenAI
 from config.settings import settings, get_setting
 
 class StockImageFetcher:
+    DEFAULT_URL = "https://images.unsplash.com/photo-1518770660439-4636190af475?w=800"  # default tech image
+
     def __init__(self):
         self.api_key = get_setting("UNSPLASH_API_KEY") or settings.UNSPLASH_API_KEY
         self.base_url = "https://api.unsplash.com/search/photos"
+        # Photos already returned by this fetcher: similar keywords give the same top
+        # result, which then showed up twice on one page (or on every product card).
+        self.used = set()
 
-    async def fetch_stock_url(self, keyword: str) -> str:
+    async def fetch_stock_urls(self, keyword: str, n: int = 1) -> list:
         """
-        Mencari gambar di Unsplash berdasarkan keyword bahasa inggris/teknis.
-        Mengembalikan string URL gambar mentah (regular size).
+        Up to n Unsplash photos (regular size) for an English/technical keyword, none
+        returned before by this fetcher. One request; the default image when the search
+        fails or finds nothing.
         """
         if not self.api_key:
             print("[Unsplash] UNSPLASH_API_KEY tidak dikonfigurasi. Menggunakan placeholder image.")
-            return f"https://images.unsplash.com/photo-1518770660439-4636190af475?w=800" # Default tech image
-            
+            return [self.DEFAULT_URL]
+
         headers = {"Authorization": f"Client-ID {self.api_key}"}
         params = {
             "query": keyword,
-            "per_page": 1,
+            "per_page": 10,
             "orientation": "landscape"
         }
-        
+
         async with httpx.AsyncClient(timeout=15.0) as client:
             try:
                 response = await client.get(self.base_url, headers=headers, params=params)
                 if response.status_code == 200:
-                    data = response.json()
-                    results = data.get("results", [])
-                    if results:
-                        return results[0]["urls"]["regular"]
-                    else:
-                        print(f"[Unsplash] Gambar tidak ditemukan untuk keyword: {keyword}")
-                        return "https://images.unsplash.com/photo-1518770660439-4636190af475?w=800"
-                else:
-                    print(f"[Unsplash Error] Status code: {response.status_code} - {response.text}")
-                    return "https://images.unsplash.com/photo-1518770660439-4636190af475?w=800"
+                    results = response.json().get("results", [])
+                    urls = [r["urls"]["regular"] for r in results]
+                    fresh = [u for u in urls if u not in self.used][:n] or urls[:1]
+                    if fresh:
+                        self.used.update(fresh)
+                        return fresh
+                    print(f"[Unsplash] Gambar tidak ditemukan untuk keyword: {keyword}")
+                    return [self.DEFAULT_URL]
+                print(f"[Unsplash Error] Status code: {response.status_code} - {response.text}")
+                return [self.DEFAULT_URL]
             except Exception as e:
                 print(f"[Unsplash Error] Kendala koneksi API Unsplash: {e}")
-                return "https://images.unsplash.com/photo-1518770660439-4636190af475?w=800"
+                return [self.DEFAULT_URL]
+
+    async def fetch_stock_url(self, keyword: str) -> str:
+        """Mencari 1 gambar di Unsplash; mengembalikan URL gambar mentah (regular size)."""
+        return (await self.fetch_stock_urls(keyword, 1))[0]
+
+
+# gpt-image-1 dihentikan OpenAI 2026-10-23; pengganti resminya gpt-image-2.5-sunburst
+# (paling bagus, untuk editing) atau gpt-image-2.5-flare (tercepat, untuk generate
+# sehari-hari), harga token sama (OpenAI deprecations & models pages, dicek 2026-12-07).
+AI_IMAGE_MODEL = "gpt-image-2.5-flare"
 
 
 def generate_ai_image(prompt: str, quality: str = "medium") -> bytes:
     """
-    Generate 1 gambar via OpenAI gpt-image-1 (opsional, berbayar — dipicu manual
+    Generate 1 gambar via OpenAI AI_IMAGE_MODEL (opsional, berbayar — dipicu manual
     oleh operator per artikel di halaman review, bukan default batch).
     Selalu landscape 1536x1024 untuk featured image blog. Melempar exception
     kalau API key tidak ada / request gagal — caller yang menangani response error.
@@ -60,7 +76,7 @@ def generate_ai_image(prompt: str, quality: str = "medium") -> bytes:
 
     client = OpenAI(api_key=api_key)
     result = client.images.generate(
-        model="gpt-image-1",
+        model=AI_IMAGE_MODEL,
         prompt=prompt,
         size="1536x1024",
         quality=quality,
