@@ -17,7 +17,7 @@ Sistem terdiri dari dua pipeline yang berbagi fondasi (LLM failover engine, Word
   - **Clarity** — sangat lega, centered, aksen angka besar, cocok untuk SaaS, Cloud & ERP
   - **Momentum** — hero berwarna brand, energik, cocok untuk Network, SD-WAN & Infrastruktur
   - **Otomatis** — sistem memilih template terbaik berdasarkan analisis kata kunci konten brand
-- **Logo, Gambar & Warna dari Website Brand:** Saat scraping, sistem mengambil logo homepage, ejaan nama brand, dan gambar konten resmi (banner, foto produk) dari website brand. Logo dipasang di header global; gambar mengisi slider, hero, section "Tentang", dan banner tiap produk. Logo yang di-upload di Web UI selalu diutamakan. Warna tema dari logo upload atau dari logo website brand; fallback ke warna iLogo (#1E7E34).
+- **Logo, Gambar & Warna:** Logo yang di-upload di Web UI (logo "<Brand> Indonesia" buatan graphic designer) dipasang di header dan footer; tanpa upload, keduanya memakai nama brand sebagai teks. Logo asli dan gambar dari website brand tidak pernah dipasang, supaya situs tidak terlihat seperti situs resmi brand: slot gambar diisi stock photo Unsplash sebagai placeholder sampai diganti gambar buatan designer atau Gemini. Saat scraping, sistem hanya mengambil ejaan nama brand dan warna logonya. Warna tema dari logo upload atau dari logo website brand; fallback ke warna iLogo (#1E7E34).
 - **Engine Scraper Modern:** Menggunakan Playwright (Chromium Headless) untuk menangani arsitektur web modern yang membutuhkan Javascript Rendering. Untuk situs yang memblokir scraper (mis. splunk.com), centang **Pakai Browser Sungguhan** di Web UI (CLI: `--real-browser`), atau pakai **Bypass Scraper (Paste Manual)**.
 - **Ekstraksi Teks Bersih:** Integrasi BeautifulSoup4 untuk menyaring elemen sampah agar menghemat kuota token LLM.
 - **Anti-Hallucination Guard & Auto-Retry:** Mekanisme pengulangan otomatis hingga 3 kali jika scraping gagal, dengan ambang batas minimum 500 karakter teks bersih.
@@ -143,7 +143,7 @@ Form Website Generator mencakup:
 - **Nama Brand** dan **URL Homepage**
 - **URL Produk (opsional)** — per baris, sistem hanya memproses URL yang diberikan
 - **Mode Produk** — muncul otomatis saat URL Produk diisi: *Halaman Individual* atau *Mode Katalog*
-- **Upload Logo Brand (opsional)** — dipasang di header dan warna dominannya dipakai sebagai tema; kosong = logo diambil dari website brand
+- **Upload Logo "<Brand> Indonesia" (opsional)** — logo buatan graphic designer, bukan logo asli brand; dipasang di header dan footer, dan warna dominannya dipakai sebagai tema; kosong = nama brand sebagai teks
 - **Template Layout Website** — Prestige / Clarity / Momentum / Otomatis (mempengaruhi pratinjau lokal **dan** WordPress)
 - **Skip Generation Mode** dan **Local Draft Mode**
 - **Append Mode** — hanya deploy produk baru dari URL yang diisi ke site yang sudah ada; halaman statis, header, footer, dan slider tidak diproses ulang

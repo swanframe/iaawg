@@ -44,8 +44,8 @@ Hand edits found on the live sites, and what happens with each:
 | Menu text 18 to 20 px (generator: 14 px) | 5 of 5 checked | Changed in cycle c13: 18 px |
 | Industry pages (Financial Services, Retail, Telco, ...) as a dropdown under Solusi | 2 of 5 checked (Redis, Confluent) | Open: depends on which URLs the operator enters; not automated |
 | An AI illustration on Home, made by the operator from the section text (file names `thumbnail_<section text>`) | 9 of 10 | Stays manual (2026-12-07): operators make it with Google Gemini or ask the graphic designer, so the website pipeline keeps no paid image generation |
-| Logo drawn as "<Brand> Indonesia" by the operator | 10 of 10 | Not automatable; the operator uploads it at generate time (header and footer). Since cycle c12 a logo is never shown larger than its file (the scraped Redis logo is 85x27 px and looked blurred at 56 px); a logo under 44 px tall logs a hint to upload a bigger one |
-| The brand site's current campaign banner as the first slide (Redis: "Your agents are about to get smarter") | Redis | Open: the Redis scrape found only a share card |
+| Logo "<Brand> Indonesia", made by iLogo's graphic designer (similar to the brand's logo, not the same) | 10 of 10 | The operator uploads it at generate time; it goes in the header and the footer, never shown larger than its file (c12). Since c15 the brand's own logo is never shown: without an upload, both show the brand name as text (section "Correction" below) |
+| Slides in the brand's style with the brand's campaign text (Redis: "Your agents are about to get smarter"; Aryaka: "Aryaka is built to win in the age of AI"), all 1905 px wide | Redis, Aryaka | Stays manual: made by the graphic designer or with Gemini, not copied from the brand's site (section "Correction") |
 
 A fresh-eyes review of the c10 screenshots found the slider crop (fixed in c11), the
 upscaled Redis logo (fixed in c12) and the menu text size (fixed in c13). Each cycle is a
@@ -73,10 +73,26 @@ A third Confluent run with a logo uploaded in the form: the logo shows in the he
 footer, every check 0. A near-black upload also makes the theme color near-black (#141414);
 that is the existing rule for uploaded logos (`main` used an upload only for its color).
 
+**Correction (2026-12-07, run c15).** Up to c14 the generator put the brand's own logo and
+images on the sites, on the assumption that the live sites use the brand's official
+banners. They do not. The images on the live Aryaka and Redis Home pages (downloaded and
+compared 2026-12-07) are all made for iLogo: the five Aryaka product banners share one
+layout (1203x387, title in capitals, tagline, no buttons) that aryaka.com's banners do not
+have (they carry English "Learn More" / "Download Datasheet" buttons); the slides are
+1905 px wide brand-style banners; the Home illustrations are Gemini output (1376x768). The
+logos are the designer's "<Brand> Indonesia" versions. The user's rule: a site must not pass
+for the brand's official site, and an exact copy duplicates the brand's site (CLAUDE.md,
+"Brand positioning"). Since c15: the brand's logo only gives the theme color, and brand
+images are off (`USE_BRAND_IMAGES = False`), so every image slot is an Unsplash placeholder
+until the designer's or Gemini's image replaces it; Home's hero column gets a photo of its
+own so it does not repeat slide 1. Run c15 (3 pilots) had one repeated photo on Aryaka and Splunk:
+the stock-photo dedupe compared URLs, and the same photo has a different URL per search; it
+now compares photo IDs. Run c16 (Aryaka, Splunk): every check 0, no repeated image, about
+US$0.003 per site.
+
 Where the pilot is already ahead of the live Redis site: brand name casing ("redis
-Indonesia" and a "Redis Indoensia" typo on live), no repeated "Mengapa" intro, product
-images on the product pages and catalog, the Produk Redis section on Home, brand colors
-instead of iLogo green.
+Indonesia" and a "Redis Indoensia" typo on live), no repeated "Mengapa" intro, the Produk
+Redis section on Home, brand colors instead of iLogo green.
 
 ## What changed
 
@@ -86,8 +102,8 @@ site (made by iAAWG on 2026-07-22, edited by hand until 2026-10-21).
 | Area | Before | Now |
 |---|---|---|
 | Header/footer | Deployed but not active: the site showed the theme's default header until someone activated the templates in wp-admin | Activated by the pipeline through ElementsKit's own endpoint (needs a WordPress user with `manage_options`, i.e. an administrator; otherwise the log says to activate by hand) |
-| Logo | Not on the site (an uploaded logo was only used for its color) | Uploaded logo, else the brand site's homepage logo, in the global header |
-| Images | Pollinations AI banner (402 since 2026) or one Unsplash photo, often the same photo in several places; product pages without images | The brand site's own banners and product images; Unsplash only for empty slots, never the same photo twice in a run; no Pollinations |
+| Logo | Not on the site (an uploaded logo was only used for its color) | The uploaded "<Brand> Indonesia" logo in the header and the footer; without an upload the brand name as text (never the brand's own logo). The form label says which logo to upload: an operator who uploaded the brand's original logo for its color would now put it on the site |
+| Images | Pollinations AI banner (402 since 2026) or one Unsplash photo, often the same photo in several places; product pages without images | Unsplash placeholders in every slot, never the same photo twice in a run, Home's hero column with its own photo; no Pollinations. The brand's own images are off (Brand positioning) |
 | Produk catalog page | Name and tagline cards under a generic banner | Cards with each product's image |
 | Brand color | Logo upload only, else iLogo green | Also from the brand site's logo |
 | Brand name | Operator input as typed ("aryaka Indonesia") | The brand's own spelling from the site |
@@ -149,12 +165,13 @@ medium US$0.011, high US$0.042.
 
 ## Open items
 
-- **Brand banners carry the brand's own English text and buttons** ("Learn More",
-  "Download Datasheet"), which are not clickable, and a launch banner can be dated. The
-  hand-edited live sites use the same official banners, so they were kept. Images are shown
-  whole on pages and cards; the slider crops them to its own frame.
-- **Few brand images on some sites.** Redis gave one usable image (a share card with only
-  its logo, now the first slide); the other slots use stock photos.
+- **Images stay manual.** Every image slot is an Unsplash placeholder; the operator
+  replaces it with the graphic designer's or Gemini's image, as before this work. The code
+  that takes the brand's images is kept but off (`USE_BRAND_IMAGES`).
+- **Unsplash demo key: 50 searches per hour** (`X-Ratelimit-Limit`, seen 2026-12-07). A site
+  needs about 8, so about 6 sites per hour; past the limit every slot gets the same default
+  image. A higher limit needs a production key approved by Unsplash (from memory of their
+  API terms, not checked today).
 - **Black or white logos give no color.** Splunk's logo is black, so the theme stays iLogo
   green unless the operator uploads a colored logo.
 - **Button labels repeat on Home** (the same CTA text in the hero, after the value cards and
@@ -190,7 +207,14 @@ medium US$0.011, high US$0.042.
      manual (Gemini or the graphic designer). Before/after sheets (baseline vs the last cycle)
      are in `output/_pilot/review/` on the second laptop. Then the screen test through the
      Web UI (section "Live comparison") and c14-images-logo (full run, its fixes).
-  3. Done 2026-12-07: merged into `main` and pushed. Left: tell the operator (2026-12-08).
+  3. Done 2026-12-07: merged into `main` and pushed (759be59). Then the brand positioning fix
+     (section "Correction", runs c15 and c16) in the next commit on `main`, pushed by the user
+     (auto mode blocks Claude's push to `main`). Left: tell the operator (2026-12-08), only
+     after that push. If asked: without a logo upload the header and footer show the brand
+     name as text and the color comes from the brand site's logo; stock placeholders can be
+     off-topic (c16 Aryaka: one product card shows another app's screen with English text,
+     one a ceiling lamp) and are replaced by hand as before; Unsplash's 50 searches per hour
+     (Open items).
 - **Open decisions:** none in the code. Whether to remove `visual/banner_gen.py`:
   recommended yes, in the same merge (decide by 2026-12-18).
 - **To resume:** "Read _status.md, section Handoff 2026-12-07, and continue from Next."

@@ -17,7 +17,7 @@ from visual.image_fetch import StockImageFetcher
 from visual.preview_templates import select_template as _select_template
 from visual.brand_assets import (
     drop_site_wide_images,
-    dedupe_images, logo_has_content, logo_is_light, brand_color_from_logo, to_logo_png,
+    dedupe_images, logo_has_content, brand_color_from_logo, to_logo_png,
     logo_height,
     display_brand_name,
 )
@@ -632,7 +632,9 @@ async def run_pipeline(
     # =========================================================================
     # Logo & warna brand — disimpan di output/<brand>/content/brand.json supaya
     # Skip Generation dan Append Mode memakai logo & warna yang sama.
-    # Prioritas logo: upload operator → logo di website brand → tanpa logo (teks).
+    # Logo: hanya upload operator (logo "<Brand> Indonesia" buatan graphic designer
+    # iLogo); tanpa upload, header dan footer memakai nama brand sebagai teks. Logo
+    # asli brand tidak pernah dipasang (lihat "Brand positioning" di CLAUDE.md).
     # Warna: dari upload operator (dihitung web.py) → dari logo website brand →
     # default hijau iLogo.
     # =========================================================================
@@ -652,15 +654,15 @@ async def run_pipeline(
         if not logo_png:
             print("    [!] Logo yang di-upload tidak bisa dibaca sebagai gambar (SVG belum didukung) — header memakai nama brand.")
     elif not skip_generation and not append_mode:
+        print("    [i] Tanpa upload logo: header dan footer memakai nama brand. "
+              "Upload logo '<Brand> Indonesia' di form untuk memasangnya.")
         scraped_logo = home_assets.get("logo_png", b"")
-        if scraped_logo and logo_has_content(scraped_logo):
-            if logo_is_light(scraped_logo):
-                print("    [!] Logo di website brand berwarna terang (untuk header gelap) — header memakai nama brand. "
-                      "Upload logo versi gelap di Web UI kalau perlu.")
-            else:
-                logo_png, logo_src = scraped_logo, "website brand"
-        elif not homepage_manual_content:
-            print("    [!] Logo tidak ditemukan di website brand — header memakai nama brand.")
+        if (scraped_logo and logo_has_content(scraped_logo)
+                and primary_color.lower() == DEFAULT_PRIMARY_COLOR.lower()):
+            logo_color = brand_color_from_logo(scraped_logo)
+            if logo_color:
+                primary_color = logo_color
+                print(f"[✓] Warna utama diambil dari logo website brand: {primary_color}")
 
     if logo_png:
         os.makedirs(visual_dir, exist_ok=True)
@@ -668,11 +670,6 @@ async def run_pipeline(
             f.write(logo_png)
         brand_meta["logo_file"] = os.path.basename(logo_path)
         print(f"[✓] Logo brand ({logo_src}) disimpan: {logo_path}")
-        if logo_src == "website brand" and primary_color.lower() == DEFAULT_PRIMARY_COLOR.lower():
-            logo_color = brand_color_from_logo(logo_png)
-            if logo_color:
-                primary_color = logo_color
-                print(f"[✓] Warna utama diambil dari logo brand: {primary_color}")
         brand_meta["primary_color"] = primary_color
     elif not skip_generation and not append_mode:
         # Run baru tanpa logo: jangan bawa logo/warna dari run lama brand ini.
@@ -754,9 +751,13 @@ async def run_pipeline(
             print(f"    [✓] {label} disimpan: {path}")
 
         async def _make_visuals(file_prefix: str, translate_prompt: str, fallback_kw: str,
-                                brand_banner: bytes = b"", brand_stock: bytes = b""):
+                                brand_banner: bytes = b"", brand_stock: bytes = b"",
+                                hero_file: str = ""):
             """
-            Tulis {file_prefix}_banner.jpg dan {file_prefix}_stock.jpg.
+            Tulis {file_prefix}_banner.jpg dan {file_prefix}_stock.jpg. hero_file: tulis
+            juga file ini (kolom hero Home) dengan stock photo ketiga kalau belum ada;
+            tanpa itu, prestige/momentum menampilkan slide 1 dua kali (di slider dan
+            tepat di bawahnya).
             Gambar website brand dipakai dulu; slot yang kosong memakai stock photo
             Unsplash (juga sebagai banner). Banner AI Pollinations tidak dipakai lagi:
             sejak 2026 sebagian besar request ditolak (402 berbayar), dan yang lolos
@@ -772,7 +773,8 @@ async def run_pipeline(
                 _save_visual(f"{file_prefix}_banner.jpg", brand_banner, "Banner (website brand)")
             if brand_stock:
                 _save_visual(f"{file_prefix}_stock.jpg", brand_stock, "Gambar pendukung (website brand)")
-            if brand_banner and brand_stock:
+            want_hero = bool(hero_file) and not os.path.exists(os.path.join(visual_dir, hero_file))
+            if brand_banner and brand_stock and not want_hero:
                 return
 
             await asyncio.sleep(5)
@@ -792,11 +794,11 @@ async def run_pipeline(
                                if not re.fullmatch(r"[\d.]+", w))[:60].strip() or fallback_kw
             print(f"    [✓] Keyword Visual (English): '{keyword}'")
 
-            if not brand_stock or not brand_banner:
+            if not brand_stock or not brand_banner or want_hero:
                 print("    -> Mencari stock photo Unsplash...")
-                # Two different photos when both slots are empty: a page that shows
-                # banner and stock would otherwise show the same photo twice.
-                missing = (0 if brand_stock else 1) + (0 if brand_banner else 1)
+                # A different photo per empty slot: a page that shows banner and stock
+                # would otherwise show the same photo twice.
+                missing = (0 if brand_stock else 1) + (0 if brand_banner else 1) + (1 if want_hero else 0)
                 stock_urls = await stock_fetcher.fetch_stock_urls(keyword, missing)
                 if stock_urls == [stock_fetcher.DEFAULT_URL] and keyword != fallback_kw:
                     stock_urls = await stock_fetcher.fetch_stock_urls(fallback_kw, missing)
@@ -810,11 +812,16 @@ async def run_pipeline(
                             if res_img.status_code == 200:
                                 photos.append(res_img.content)
                         if photos:
+                            slots = []
                             if not brand_stock:
-                                _save_visual(f"{file_prefix}_stock.jpg", photos[0], "Stock photo")
+                                slots.append((f"{file_prefix}_stock.jpg", "Stock photo"))
                             if not brand_banner:
-                                _save_visual(f"{file_prefix}_banner.jpg", photos[-1],
-                                             "Banner (stock photo)")
+                                slots.append((f"{file_prefix}_banner.jpg", "Banner (stock photo)"))
+                            for i, (name, label) in enumerate(slots):
+                                _save_visual(name, photos[min(i, len(photos) - 1)], label)
+                            # Hanya dengan foto sendiri; kalau tidak, kolom hero memakai banner seperti dulu.
+                            if want_hero and len(photos) > len(slots):
+                                _save_visual(hero_file, photos[len(slots)], "Gambar hero home (stock photo)")
                     except Exception as e:
                         print(f"    [!] Gagal memproses stock photo: {e!r}")
 
@@ -850,6 +857,7 @@ async def run_pipeline(
                  f"Output only the English keywords, nothing else."),
                 "cybersecurity technology",
                 brand_banner, brand_stock,
+                hero_file=f"{brand}_home_hero.jpg" if page_type == "home" else "",
             )
 
         # B. Halaman induk produk (di-skip di append_mode) + setiap produk individual

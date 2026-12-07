@@ -113,6 +113,14 @@ _CLEAR_LOGO_BG_JS = r"""
 }
 """
 
+# Off on purpose (2026-12-07). The live sites never show the brand's own images 1:1: their
+# banners are made in the brand's style by iLogo's graphic designer or with Gemini. An exact
+# copy duplicates the brand's site and makes the subdomain look like the brand's own (see
+# "Brand positioning" in CLAUDE.md). With it off, every image slot gets an Unsplash stock
+# photo as a placeholder and the page scroll and downloads are skipped. Turn it on only
+# with an explicit decision.
+USE_BRAND_IMAGES = False
+
 MAX_IMAGES_PER_PAGE = 4
 IMAGE_BUDGET_SECONDS = 30
 
@@ -196,6 +204,8 @@ async def collect_page_assets(page, logo: bool = True) -> dict:
         assets["title"] = (info.get("title") or "").strip()
         if logo and info.get("has_logo"):
             assets["logo_png"] = await _capture_logo(page, info)
+        if not USE_BRAND_IMAGES:
+            return assets
 
         # Then scroll so lazy-loaded images get their real source.
         await _scroll_through(page)
@@ -338,18 +348,6 @@ def drop_site_wide_images(per_page: list) -> list:
                 keep.append(jpg)
         result.append(keep)
     return result
-
-
-def logo_is_light(png: bytes) -> bool:
-    """True for a white/very light logo (made for a dark header): unreadable on our white header."""
-    try:
-        img = Image.open(io.BytesIO(png)).convert("RGBA").resize((96, 32))
-    except Exception:
-        return True
-    lum = [0.299 * r + 0.587 * g + 0.114 * b for r, g, b, a in img.getdata() if a > 200]
-    if len(lum) < 30:
-        return True
-    return sum(lum) / len(lum) > 215
 
 
 def logo_height(png: bytes) -> int:

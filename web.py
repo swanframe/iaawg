@@ -540,9 +540,9 @@ async def index_page():
                 <!-- ============================================================ -->
 
                 <div class="space-y-1.5">
-                    <label for="logo_file" class="text-xs font-semibold text-slate-700">Upload Logo Brand (opsional):</label>
+                    <label for="logo_file" class="text-xs font-semibold text-slate-700">Upload Logo "&lt;Brand&gt; Indonesia" (opsional):</label>
                     <input type="file" id="logo_file" name="logo_file" accept="image/*" class="w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-ilogo-green file:text-white hover:file:bg-ilogo-green/80 transition-all">
-                    <p class="text-[10px] text-slate-400">Jika tidak diunggah, akan digunakan warna default iLogo (#1E7E34).</p>
+                    <p class="text-[10px] text-slate-400">Logo buatan graphic designer, bukan logo asli brand: dipasang di header dan footer, dan warnanya jadi warna utama situs. Jika tidak diunggah, header dan footer memakai nama brand, dan warna diambil dari logo website brand (atau hijau iLogo #1E7E34).</p>
                 </div>
 
                 <!-- ============================================================ -->

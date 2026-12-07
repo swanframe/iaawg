@@ -9,8 +9,11 @@ class StockImageFetcher:
     def __init__(self):
         self.api_key = get_setting("UNSPLASH_API_KEY") or settings.UNSPLASH_API_KEY
         self.base_url = "https://api.unsplash.com/search/photos"
-        # Photos already returned by this fetcher: similar keywords give the same top
-        # result, which then showed up twice on one page (or on every product card).
+        # IDs of photos already returned by this fetcher: similar keywords give the same
+        # top result, which then showed up twice on one page (or on every product card).
+        # IDs, not URLs: a photo's URL carries the query and a timestamp (`ixid`), so the
+        # same photo found by two keywords has two URLs (slider slides 1 and 2 were the
+        # same photo, run c15).
         self.used = set()
 
     async def fetch_stock_urls(self, keyword: str, n: int = 1) -> list:
@@ -35,11 +38,10 @@ class StockImageFetcher:
                 response = await client.get(self.base_url, headers=headers, params=params)
                 if response.status_code == 200:
                     results = response.json().get("results", [])
-                    urls = [r["urls"]["regular"] for r in results]
-                    fresh = [u for u in urls if u not in self.used][:n] or urls[:1]
+                    fresh = [r for r in results if r["id"] not in self.used][:n] or results[:1]
                     if fresh:
-                        self.used.update(fresh)
-                        return fresh
+                        self.used.update(r["id"] for r in fresh)
+                        return [r["urls"]["regular"] for r in fresh]
                     print(f"[Unsplash] Gambar tidak ditemukan untuk keyword: {keyword}")
                     return [self.DEFAULT_URL]
                 print(f"[Unsplash Error] Status code: {response.status_code} - {response.text}")
